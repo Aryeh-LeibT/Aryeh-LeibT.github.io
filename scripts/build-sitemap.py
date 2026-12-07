@@ -53,7 +53,8 @@ HE_EN_PAIRS = {
     "/he/writing/ulmiknehu-asah-sukkot/": "/writing/yaakov-built-booths-for-his-flock.html",
 }
 # No English twin found (leave unpaired until Writing confirms):
-# /he/writing/ayeka-short/, /he/writing/one-bus-one-big-question/
+# /he/writing/ayeka-short/, /he/writing/one-bus-one-big-question/,
+# /he/writing/vayritzuhu/
 
 
 def urls():
