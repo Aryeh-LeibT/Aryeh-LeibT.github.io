@@ -4,7 +4,7 @@ Personal site on GitHub Pages: https://aryehleibtoren.com/
 
 - Home, About, Contact, Subscribe, Support the writing
 - Writing: `/writing/` is the essay hub (featured essays, with older pieces in `/writing/archive.html`)
-- Elections 2026 (`/elections-2026/`) and Torah: Tishrei & Bereishit (`/torah/`)
+- Elections 2026 (`/elections-2026/`) and Torah: The Parsha and the Jewish Year (`/torah/`)
 
 
 ## The course checklist's "content page"
