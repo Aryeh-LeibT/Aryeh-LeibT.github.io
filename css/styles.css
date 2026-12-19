@@ -313,3 +313,8 @@ img { height: auto; }
 .tile-list a { display: block; }
 .tile-list .tile-img { max-width: 100%; }
 .nav nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+/* Keep reading: links to nearby essays at the end of an essay */
+.keep-reading { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.keep-reading h2 { margin-top: 0; }
+.keep-reading .project-list { margin-top: 0.75rem; }
+.keep-reading .project-list p { margin: 0.3rem 0 0; font-size: 0.9rem; }
