@@ -45,7 +45,60 @@
     </footer>
   <script>
     // Count real 404s as their own row: /404?from=<missing path + query>.
-    window.goatcounter = {path: function () { return '/404?from=' + location.pathname + location.search }}
+    window.goatcounter = {path: function () { return '/404?from=' + location.pathname + location.search }};
+    // Send wrong essay addresses to the right essay.
+    (function () {
+      var covenantal = '/writing/covenantal-non-domination-asara-btevet-5787.html'
+      var map = {
+        '/writing/covenantal-non-domination-amid-siege-and-sovereignty-asara-btevet-5787-and-the-crisis-of-the-jewish-polity-in-december-2026.html': covenantal,
+        '/writing/covenantal-non-domination-amid-siege-and-sovereignty-asara-btevet-5787-and-the-crisis-of-the-jewish-polity-in-december-2026': covenantal,
+        '/covenantal-non-domination-amid-siege-and-sovereignty-asara-btevet-5787-and-the-crisis-of-the-jewish-polity-in-december-2026': covenantal,
+        '/writing/covenantal-non-domination-amid-siege-and-sovereignty.html': covenantal,
+        '/covenantal-non-domination-asara-btevet-5787.html': covenantal,
+        '/writing/dirshu-hashem-behimatzo.html': '/writing/asara-btevet-minchah-haftarah-dirshu-hashem.html'
+      }
+      var from = location.pathname
+      var has = Object.prototype.hasOwnProperty
+      var counted = false
+
+      // Note when GoatCounter has handed its count to the browser.
+      var beacon = navigator.sendBeacon
+      if (beacon) {
+        navigator.sendBeacon = function (url, data) {
+          var ok = beacon.call(navigator, url, data)
+          if (ok) counted = true
+          return ok
+        }
+      }
+      if (window.PerformanceObserver) {
+        try {
+          new PerformanceObserver(function (list) {
+            list.getEntries().forEach(function (e) {
+              if (e.name.indexOf('goatcounter.com/count') !== -1) counted = true
+            })
+          }).observe({type: 'resource', buffered: true})
+        } catch (e) {}
+      }
+
+      // Go only after the count is sent, or after 2.5 s if GoatCounter is blocked or slow.
+      function go(to) {
+        var start = Date.now()
+        ;(function wait() {
+          if (counted || Date.now() - start >= 2500) location.replace(to + location.search + location.hash)
+          else setTimeout(wait, 50)
+        })()
+      }
+
+      if (has.call(map, from)) {
+        go(map[from])
+      } else if (/^\/[^\/]+\.html$/.test(from) && window.fetch) {
+        // Root-level /<slug>.html: go to /writing/<slug>.html only if it really exists.
+        // HEAD is not handled by sw.js, so a saved copy or the offline page cannot pass as "exists".
+        fetch('/writing' + from, {method: 'HEAD', cache: 'no-store'})
+          .then(function (r) { if (r.status === 200) go('/writing' + from) })
+          .catch(function () {})
+      }
+    })()
   </script>
   <script data-goatcounter="https://aryehleibtoren.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </body>
