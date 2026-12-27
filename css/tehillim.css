@@ -1,0 +1,27 @@
+/* Tehillim hub and study booklets (/torah/tehillim/) */
+.crumb { margin: 0 0 0.75rem; font-size: 0.95rem; }
+.prose .heb-head { font-size: 1.6rem; line-height: 1.7; text-align: right; margin: 0 0 1rem; color: var(--accent); }
+.prose .note { font-size: 0.92rem; color: var(--muted); }
+.tehillim .front, .tehillim .chap, .tehillim .bib { margin-top: 2.5rem; }
+.tehillim .chap, .tehillim .bib { border-top: 1px solid var(--line); padding-top: 1.5rem; }
+.prose .num { margin: 0; font-size: 0.9rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.prose .num + .ct, .prose .bib > .ct { margin-top: 0.25rem; }
+.prose .sub { font-style: italic; color: var(--muted); }
+.prose .toc .c { margin: 0.9rem 0 0; font-weight: 700; }
+.prose .toc .s { margin: 0.15rem 0 0; font-size: 0.95rem; color: var(--muted); }
+.tehillim .big, .tehillim .qg, .tehillim .box { margin: 1.25rem 0; padding: 0.9rem 1.1rem; background: var(--card); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 2px; }
+.tehillim .box p { margin: 0; }
+.prose .hb { font-size: 1.45rem; line-height: 1.9; text-align: right; margin: 0 0 0.5rem; }
+.tehillim .vn { font-size: 0.75rem; font-weight: 700; color: var(--muted); margin-inline-end: 0.5rem; vertical-align: super; }
+.prose .en { margin: 0; }
+.tehillim blockquote.he { margin: 0 0 0.75rem; padding: 0; font-size: 1.2rem; line-height: 1.85; text-align: right; }
+.prose .tr { margin: 0 0 0.6rem; }
+.prose .loc { margin: 0; font-size: 0.88rem; color: var(--muted); }
+.tehillim .url { overflow-wrap: anywhere; font-size: 0.88rem; }
+.tehillim .loc.url { font-size: 0.82rem; }
+.tehillim .nb { white-space: nowrap; }
+.tehillim .intro { font-size: 1.08rem; }
+.prose .aloud { font-size: 1.15rem; line-height: 1.7; }
+.tehillim .end { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); text-align: center; }
+.tehillim-hub .note { margin-top: 1.5rem; }
+.tehillim-hub .note + .note { margin-top: 0; }

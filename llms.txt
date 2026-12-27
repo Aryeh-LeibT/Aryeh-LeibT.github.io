@@ -7,6 +7,7 @@
 - [About](https://aryehleibtoren.com/about/): who Aryeh Leib Thorne Toren is
 - [Writing](https://aryehleibtoren.com/writing/): all essays, newest first
 - [Torah](https://aryehleibtoren.com/torah/): holiday series and the weekly parasha
+- [Tehillim](https://aryehleibtoren.com/torah/tehillim/): study booklets on the Psalms
 - [Elections](https://aryehleibtoren.com/elections/): election hubs and maps
 - [Printables](https://aryehleibtoren.com/printables/): printable PDFs of the essays
 
@@ -56,3 +57,16 @@
 - [Right Behind Us](https://aryehleibtoren.com/writing/right-behind-us.html): Yaakov sent gifts ahead and said he was right behind them. Trump's Iran deadline works only if Tehran believes the strikes are right behind it.
 - [Peace in the House Comes First](https://aryehleibtoren.com/writing/peace-in-the-house-comes-first.html): The Rambam ranks the Chanukah light above Kiddush wine but below the lamp for the home, because peace in the house comes first. For Friday 4 December 2026.
 - [On the Word of Two Witnesses](https://aryehleibtoren.com/writing/on-the-word-of-two-witnesses.html): The Torah's two-witness rule applied to last week's Hormuz tanker claims and the Kuwait drone deaths: what is confirmed, what rests on one party, and what is still disputed.
+
+## Tehillim study booklets
+
+- [Psalm 11 — In Hashem I Have Taken Refuge](https://aryehleibtoren.com/torah/tehillim/psalm-11-in-hashem-i-have-taken-refuge.html): Steadfast faith, shattered foundations, and the upright who behold His face. A verse-by-verse study of Psalm 11.
+- [Psalm 12 — Pure Words Refined Sevenfold](https://aryehleibtoren.com/torah/tehillim/psalm-12-pure-words-refined-sevenfold.html): Flattery, lashon hara, double hearts, and the uncorrupted speech of Hashem. A verse-by-verse study of Psalm 12.
+- [Psalm 13 — How Long, O Hashem?](https://aryehleibtoren.com/torah/tehillim/psalm-13-how-long-o-hashem.html): The fourfold Ad Anah, enduring hester panim, and rising into trusting song. A verse-by-verse study of Psalm 13.
+- [Psalm 14 — The Fool Says in His Heart](https://aryehleibtoren.com/torah/tehillim/psalm-14-the-fool-says-in-his-heart.html): Practical atheism, divine scrutiny, and the cry for salvation out of Zion. A verse-by-verse study of Psalm 14.
+- [Psalm 15 — Who Shall Sojourn in Your Tent?](https://aryehleibtoren.com/torah/tehillim/psalm-15-who-shall-sojourn-in-your-tent.html): King David's eleven principles of moral integrity, speech, money, and sacred presence. A verse-by-verse study of Psalm 15.
+- [Psalm 16 · The Crown of Humility and the Path of Life](https://aryehleibtoren.com/torah/tehillim/psalm-16-the-crown-of-humility-and-the-path-of-life.html): Michtam LeDavid: I have set Hashem always before me, my portion and cup, and the joy of eternity. A verse-by-verse study of Psalm 16.
+- [Psalm 19 · The Heavens Declare the Glory of G-d](https://aryehleibtoren.com/torah/tehillim/psalm-19-the-heavens-declare-the-glory-of-g-d.html): HaShamayim Mesaprim Kevod E-l, the psalm of Shabbat and Yom Tov Pesukei D'Zimra. A verse-by-verse study of Psalm 19.
+- [Psalm 20 — May Hashem Answer You](https://aryehleibtoren.com/torah/tehillim/psalm-20-may-hashem-answer-you.html): Intercession in distress, raising the banner of the Name, and weekday liturgy. A verse-by-verse study of Psalm 20.
+- [Psalm 21 — In Your Strength the King Rejoices](https://aryehleibtoren.com/torah/tehillim/psalm-21-in-your-strength-the-king-rejoices.html): Royal thanksgiving, the crown of pure gold, and the messianic horizon. A verse-by-verse study of Psalm 21.
+- [Psalm 23 · The Shepherd, the Valley, and the Prepared Table](https://aryehleibtoren.com/torah/tehillim/psalm-23-the-shepherd-the-valley-and-the-prepared-table.html): Mizmor LeDavid Hashem Ro'i: the Shabbat table, Seudah Shlishit, and quiet trust. A verse-by-verse study of Psalm 23.
