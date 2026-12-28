@@ -49,8 +49,10 @@ Hebrew pages live under `/he/` and mirror the English layout (`/he/about/`,
 `/he/torah/`, ...). Each English/Hebrew pair links to the other at the top of
 the page and carries `hreflang` links in its `<head>`.
 
-After adding or removing a page, rebuild the sitemap from the top folder:
+After adding or removing a page or printable PDF, rebuild the sitemap from the top folder:
 
 ```
 python3 scripts/build-sitemap.py
 ```
+
+The generator keeps existing sitemap URLs and lastmod dates, adds new indexable pages and newly added printables PDFs, and leaves out noindex pages, redirect stubs, `404.html`, and folders that start with `_`.

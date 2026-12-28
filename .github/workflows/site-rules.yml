@@ -19,8 +19,12 @@ jobs:
       - name: Hard rules (held pieces, sources, internal markers, private paths)
         run: python3 scripts/lint-site.py --gh
       - name: Internal link check
-        run: python3 scripts/check-links.py
+        run: timeout 120 python3 scripts/check-links.py
       - name: Printables index
         run: python3 scripts/check-printables.py
       - name: RSS feed is current (regenerate with python3 scripts/build-feed.py)
         run: python3 scripts/build-feed.py --check
+      - name: Search checks for changed pages and printables
+        env:
+          SEARCH_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/check-search.py --gh --base "$SEARCH_BASE"
