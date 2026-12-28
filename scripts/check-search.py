@@ -11,8 +11,12 @@ an unrelated change, including a site-wide nav edit.
 
 What is checked on each changed indexable HTML page:
   - the URL is in sitemap.xml with a lastmod
+  - exactly one document <title> in <head> (SVG chart titles are ignored)
   - exactly one <h1>
   - a self-referencing canonical link on https://aryehleibtoren.com
+
+If sitemap.xml drops an unchanged page that is still indexable, that is
+reported too.
 
 Title rules run on new pages, and on existing pages whose <title> or og:title
 changed:
@@ -64,6 +68,7 @@ NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 class HeadParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
+        self.in_head = False
         self.in_title = False
         self.title_parts = []
         self.titles = 0
@@ -76,7 +81,9 @@ class HeadParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         ad = {k.lower(): (v or "") for k, v in attrs}
-        if tag == "title":
+        if tag == "head":
+            self.in_head = True
+        elif tag == "title" and self.in_head:
             self.titles += 1
             self.in_title = True
         elif tag == "meta":
@@ -97,6 +104,8 @@ class HeadParser(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        elif tag == "head":
+            self.in_head = False
 
     def handle_data(self, data):
         if self.in_title:
@@ -228,6 +237,27 @@ def file_at(base, rel):
     return result.stdout
 
 
+def exists_at(base, rel):
+    """True if rel exists at base. Does not decode the file contents."""
+    result = subprocess.run(
+        ["git", "cat-file", "-e", f"{base}:{rel}"],
+        cwd=ROOT,
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
+def rel_for_loc(loc):
+    if not loc.startswith(SITE):
+        return ""
+    path = loc[len(SITE) :] or "/"
+    if path == "/":
+        return "index.html"
+    if path.endswith("/"):
+        return path.lstrip("/") + "index.html"
+    return path.lstrip("/")
+
+
 def title_changed(base, rel, parsed):
     previous = file_at(base, rel) if base else None
     if previous is None:
@@ -325,6 +355,24 @@ def main():
         if still_there and loc in current and not current[loc]:
             errors.append(f"{rel}: sitemap.xml entry has no lastmod")
 
+    changed = set(changed_files(base)) if base else set()
+    for loc, _lastmod in previous.items():
+        if loc.endswith(".pdf") or not loc.startswith(SITE):
+            continue
+        rel = rel_for_loc(loc)
+        if not rel or rel in changed or rel.endswith(".pdf"):
+            continue
+        text = read_text(rel)
+        if text is None:
+            continue
+        parsed = parse_page(text)
+        if is_skipped_html(rel, parsed):
+            continue
+        if loc not in current:
+            errors.append(f"{rel}: indexable page is missing from sitemap.xml")
+        elif not current[loc]:
+            errors.append(f"{rel}: sitemap.xml entry has no lastmod")
+
     checked_pages = 0
     checked_pdfs = 0
     if not base:
@@ -353,7 +401,7 @@ def main():
             elif pdf_name_ok(rel):
                 loc = SITE + "/" + rel
                 exists = os.path.isfile(os.path.join(ROOT, rel))
-                was_new = file_at(base, rel) is None
+                was_new = not exists_at(base, rel)
                 if not exists:
                     if loc in current:
                         errors.append(f"{rel}: removed PDF is still in sitemap.xml")
