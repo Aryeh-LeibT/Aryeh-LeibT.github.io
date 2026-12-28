@@ -1,31 +1,62 @@
 #!/usr/bin/env python3
 """build-sitemap.py: write sitemap.xml for search engines.
 
-Run it from the repo root after adding or removing a page:
+Run it from the repo root after adding or removing a page or printable PDF:
     python3 scripts/build-sitemap.py
 
-What it lists: every .html page the site serves, as its public URL
-(folder/index.html -> folder/). It leaves out folders that start with "_"
-or "." (such as _held/, which is never published), 404.html and offline.html,
-and about.html / contact.html (exact copies of /about/ and /contact/).
+What it lists:
+  - every indexable .html page the site serves, as its public URL
+    (folder/index.html -> folder/)
+  - printable PDFs under printables/ that are already in sitemap.xml, plus
+    PDFs added since sitemap.xml was last committed
+
+It leaves out folders that start with "_" or "." (such as _held/ and _docs/,
+which GitHub Pages does not serve), 404.html, offline.html, pages marked
+noindex, redirect stubs, and duplicate copies whose canonical URL is a
+different page (about.html and contact.html).
 
 English/Hebrew pairs: any page under /he/ whose English twin exists at the
 same path (/he/about/ -> /about/), plus the Hebrew essays mapped to an English
 essay with a different slug in HE_EN_PAIRS below, gets hreflang links
 (en, he, and x-default -> English) on both entries.
 
-lastmod: each URL gets <lastmod> from the page file's last git commit date.
-Run it on a full clone (a shallow clone gives wrong dates); untracked files
-get no lastmod.
+lastmod: URLs already in sitemap.xml keep their existing lastmod date.
+A new URL gets the file's last git commit date, or today's date if the file
+is not committed yet. Run it on a full clone (a shallow clone gives wrong
+dates for new files).
+
+Existing sitemap order is kept; new URLs are appended.
 Uses only Python's standard library.
 """
+import datetime
 import os
+import re
 import subprocess
+from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SITE = "https://aryehleibtoren.com"
+SITEMAP = os.path.join(ROOT, "sitemap.xml")
 EXCLUDE = {"404.html", "offline.html", "about.html", "contact.html"}
+NOINDEX = re.compile(
+    r'<meta\s+[^>]*name=["\']robots["\'][^>]*content=["\'][^"\']*noindex',
+    re.I,
+)
+NOINDEX_REV = re.compile(
+    r'<meta\s+[^>]*content=["\'][^"\']*noindex[^"\']*["\'][^>]*name=["\']robots["\']',
+    re.I,
+)
+REFRESH = re.compile(r'<meta\s+[^>]*http-equiv=["\']refresh["\']', re.I)
+CANONICAL = re.compile(
+    r'<link\s+[^>]*rel=["\']canonical["\'][^>]*href=["\']([^"\']+)["\']'
+    r'|<link\s+[^>]*href=["\']([^"\']+)["\'][^>]*rel=["\']canonical["\']',
+    re.I,
+)
+NS = {
+    "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
+    "xhtml": "http://www.w3.org/1999/xhtml",
+}
 
 # Hebrew essay -> English twin (path form used by urls()). Keep in sync when a pair is added.
 HE_EN_PAIRS = {
@@ -57,6 +88,53 @@ HE_EN_PAIRS = {
 # /he/writing/vayritzuhu/
 
 
+def git(*args):
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def public_path(rel):
+    if rel == "index.html":
+        return "/"
+    if rel.endswith("/index.html"):
+        return "/" + rel[: -len("index.html")]
+    return "/" + rel
+
+
+def file_for_url(path):
+    if path == "/":
+        return "index.html"
+    if path.endswith("/"):
+        return path.lstrip("/") + "index.html"
+    return path.lstrip("/")
+
+
+def page_text(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def canonical_href(text):
+    match = CANONICAL.search(text)
+    if not match:
+        return ""
+    return match.group(1) or match.group(2) or ""
+
+
+def is_indexable(rel, text):
+    if rel in EXCLUDE or rel == "404.html":
+        return False
+    if NOINDEX.search(text) or NOINDEX_REV.search(text) or REFRESH.search(text):
+        return False
+    canon = canonical_href(text)
+    expected = SITE + public_path(rel)
+    if canon and canon.rstrip("/") != expected.rstrip("/"):
+        # Duplicate copies such as about.html point at the folder URL.
+        return False
+    return True
+
+
 def urls():
     found = set()
     for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -67,24 +145,80 @@ def urls():
             rel = os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/")
             if rel in EXCLUDE:
                 continue
-            if rel == "index.html":
-                found.add("/")
-            elif rel.endswith("/index.html"):
-                found.add("/" + rel[: -len("index.html")])
-            else:
-                found.add("/" + rel)
+            if not is_indexable(rel, page_text(rel)):
+                continue
+            found.add(public_path(rel))
     return found
 
 
-def lastmod(u):
-    """Last git commit date (YYYY-MM-DD) of the file behind URL u, or "" if untracked."""
-    rel = "index.html" if u == "/" else (u.lstrip("/") + "index.html" if u.endswith("/") else u.lstrip("/"))
-    return subprocess.run(["git", "log", "-1", "--format=%cs", "--", rel],
-                          cwd=ROOT, capture_output=True, text=True).stdout.strip()
+def printable_pdfs():
+    folder = os.path.join(ROOT, "printables")
+    if not os.path.isdir(folder):
+        return set()
+    return {
+        "/printables/" + name
+        for name in os.listdir(folder)
+        if name.lower().endswith(".pdf")
+    }
 
 
-def main():
-    pages = urls()
+def parse_sitemap(path=SITEMAP):
+    """Return (ordered paths, {path: lastmod}) from an existing sitemap, or empty."""
+    if not os.path.isfile(path):
+        return [], {}
+    tree = ET.parse(path)
+    order = []
+    lastmods = {}
+    for url in tree.getroot():
+        loc = None
+        lastmod = ""
+        for child in url:
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag == "loc" and child.text:
+                loc = child.text.strip()
+            elif tag == "lastmod" and child.text:
+                lastmod = child.text.strip()
+        if not loc or not loc.startswith(SITE):
+            continue
+        page = loc[len(SITE) :] or "/"
+        order.append(page)
+        if lastmod:
+            lastmods[page] = lastmod
+    return order, lastmods
+
+
+def sitemap_commit():
+    return git("log", "-1", "--format=%H", "--", "sitemap.xml")
+
+
+def pdfs_added_since_sitemap():
+    """Printable PDFs that are new since sitemap.xml was last committed."""
+    added = set()
+    commit = sitemap_commit()
+    ranges = []
+    if commit:
+        ranges.append(["git", "diff", "--name-only", "--diff-filter=A", commit, "--", "printables"])
+        ranges.append(["git", "diff", "--name-only", "--diff-filter=A", "--cached", commit, "--", "printables"])
+    ranges.append(["git", "diff", "--name-only", "--diff-filter=A", "HEAD", "--", "printables"])
+    ranges.append(["git", "ls-files", "--others", "--exclude-standard", "--", "printables"])
+    for cmd in ranges:
+        out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            rel = line.strip().replace(os.sep, "/")
+            if rel.startswith("printables/") and rel.lower().endswith(".pdf"):
+                added.add("/" + rel)
+    return added
+
+
+def git_lastmod(path):
+    rel = file_for_url(path) if not path.endswith(".pdf") else path.lstrip("/")
+    date = git("log", "-1", "--format=%cs", "--", rel)
+    if date:
+        return date
+    return datetime.date.today().isoformat()
+
+
+def hreflang_pairs(pages):
     pairs = {}
     for u in pages:
         if u.startswith("/he/"):
@@ -96,31 +230,67 @@ def main():
         if he in pages and en in pages:
             pairs[en] = he
             pairs[he] = he
-    EN_OF = dict(HE_EN_PAIRS)
+    return pairs
 
-    def twin(u):
-        if u in EN_OF:
-            return EN_OF[u]
-        return u[3:] if u.startswith("/he/") else u
 
-    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
-             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"',
-             '        xmlns:xhtml="http://www.w3.org/1999/xhtml">']
-    for u in sorted(pages, key=lambda x: (x.startswith("/he/"), x != "/", x)):
+def twin_of(u):
+    english = {he: en for he, en in HE_EN_PAIRS.items()}
+    if u in english:
+        return english[u]
+    return u[3:] if u.startswith("/he/") else u
+
+
+def write_sitemap(ordered, lastmods, pages, pairs):
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"',
+        '        xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+    ]
+    for u in ordered:
         lines.append("  <url>")
         lines.append(f"    <loc>{escape(SITE + u)}</loc>")
-        lm = lastmod(u)
-        if lm:
-            lines.append(f"    <lastmod>{lm}</lastmod>")
+        lm = lastmods.get(u) or git_lastmod(u)
+        lines.append(f"    <lastmod>{lm}</lastmod>")
         if u in pairs:
-            en, he = twin(u), pairs[u]
+            en, he = twin_of(u), pairs[u]
             for lang, href in (("en", en), ("he", he), ("x-default", en)):
-                lines.append(f'    <xhtml:link rel="alternate" hreflang="{lang}" href="{escape(SITE + href)}" />')
+                lines.append(
+                    f'    <xhtml:link rel="alternate" hreflang="{lang}" href="{escape(SITE + href)}" />'
+                )
         lines.append("  </url>")
     lines.append("</urlset>")
-    with open(os.path.join(ROOT, "sitemap.xml"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    print(f"sitemap.xml: {len(pages)} pages, {len(pairs) // 2} English/Hebrew pairs")
+    with open(SITEMAP, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    pdf_count = sum(1 for u in ordered if u.endswith(".pdf"))
+    print(
+        f"sitemap.xml: {len(pages)} pages, {pdf_count} PDFs, "
+        f"{len(pairs) // 2} English/Hebrew pairs"
+    )
+
+
+def main():
+    pages = urls()
+    on_disk_pdfs = printable_pdfs()
+    previous_order, previous_lastmods = parse_sitemap()
+    previous_pdfs = {u for u in previous_order if u.endswith(".pdf")}
+    keep_pdfs = previous_pdfs & on_disk_pdfs
+    new_pdfs = (on_disk_pdfs - previous_pdfs) & pdfs_added_since_sitemap()
+    pdfs = keep_pdfs | new_pdfs
+
+    wanted = set(pages) | pdfs
+    ordered = [u for u in previous_order if u in wanted]
+    seen = set(ordered)
+    newcomers = sorted(wanted - seen, key=lambda x: (x.startswith("/he/"), x.endswith(".pdf"), x != "/", x))
+    ordered.extend(newcomers)
+
+    lastmods = {}
+    for u in ordered:
+        if u in previous_lastmods:
+            lastmods[u] = previous_lastmods[u]
+        else:
+            lastmods[u] = git_lastmod(u)
+
+    write_sitemap(ordered, lastmods, pages, hreflang_pairs(pages))
 
 
 if __name__ == "__main__":
