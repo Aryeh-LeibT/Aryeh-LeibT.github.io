@@ -112,8 +112,17 @@ SHARED_ALL_PAGES = {
 HEBREW_LETTER = r"\u0590-\u05FF"
 POLL_WORD = re.compile(
     "(?i)(?:exit[\\s-]?polls?|\\bpolls?\\b|\\bsurveys?\\b|\\bpollsters?\\b|"
-    "(?<![\u0590-\u05FF])סקר(?:ים)?(?![\u0590-\u05FF])|"
-    "(?<![\u0590-\u05FF])משאל(?:ים)?(?![\u0590-\u05FF]))"
+    "(?<![\u0590-\u05FF])[בהולמש]*סקר(?:ים)?(?![\u0590-\u05FF])|"
+    "(?<![\u0590-\u05FF])[בהולמש]*משאל(?:ים)?(?![\u0590-\u05FF]))"
+)
+POLLING_AT = re.compile(r"(?i)\bpolling at\s+\d+(?:[.,]\d+)?\s*%?")
+META_DESCRIPTION = re.compile(
+    r"""(?is)<meta\b[^>]*?(?:"""
+    r"""(?:name|property)\s*=\s*['"](?:description|og:description|twitter:description)['"][^>]*?"""
+    r"""content\s*=\s*['"]([^'"]*)['"]"""
+    r"""|content\s*=\s*['"]([^'"]*)['"][^>]*?"""
+    r"""(?:name|property)\s*=\s*['"](?:description|og:description|twitter:description)['"]"""
+    r""")[^>]*>"""
 )
 POLL_FIGURE = re.compile(
     r"(?:\d+(?:[.,]\d+)?\s*%|\d[\d,]*(?:\.\d+)?\s*(?:seats?|מושבים|מנדטים)|"
@@ -132,10 +141,19 @@ POLL_IDIOM = re.compile(
     r"polls close|until the polls)"
 )
 NAMED_POLLSTER = re.compile(
-    r"(?i)(?:Datafolha|AtlasIntel|Rasmussen|Kantar|Midgam|Maariv|Lazar|"
-    r"HaMadad|Channel\s*1[234]|Kan(?:'s)?|Direct Polls|The Petek|"
-    r"Zman Yisrael|The Economist|Panel4All|דאטאפוליה|מעריב|לזר|"
-    r"הַמִּדְגָּם|המדגם|חדשות\s*1[234]|כאן)"
+    r"(?i)(?:\bDatafolha\b|\bAtlasIntel\b|\bRasmussen\b|\bKantar\b|\bMidgam\b|"
+    r"\bMaariv\b|\bLazar\b|\bHaMadad\b|\bChannel\s*1[234]\b|\bKan(?:'s)?\b|"
+    r"\bDirect Polls\b|\bThe Petek\b|\bZman Yisrael\b|\bThe Economist\b|"
+    r"\bPanel4All\b|דאטאפוליה|מעריב|לזר|הַמִּדְגָּם|המדגם|חדשות\s*1[234]|כאן)"
+)
+POLL_INSTRUCTION = re.compile(
+    r"(?i)(?:reading polls|rule of thumb|קריאת סקרים|כלל אצבע)"
+)
+THRESHOLD_TALK = re.compile(
+    r"(?i)(?:threshold|electoral bar|אחוז החסימה|רשימה שמקבלת)"
+)
+FORMULA_TALK = re.compile(
+    r"(?i)(?:gallagher|wasted vote|גלאגר|הלכו לאיבוד)"
 )
 URL_OR_ATTR = re.compile(
     r"""(?ix)
@@ -157,6 +175,7 @@ GITHUB_IO = re.compile(r"github\.io", re.I)
 SW_VERSION = re.compile(r'const\s+VERSION\s*=\s*"([^"]+)"')
 TAGS = re.compile(r"<[^>]+>")
 PR_EXACT = re.compile(r"\(#(\d+)\)\s*$")
+MERGE_PR = re.compile(r"^Merge pull request #(\d+) from\b")
 FIXES = {
     "http_200": "Restore the live URL so it returns HTTP 200 with the committed page.",
     "body_match": "Redeploy or correct the live page so its body matches the commit.",
@@ -346,8 +365,12 @@ def resolve_commit(sha):
 
 
 def subject_matches_pr(subject, number):
-    found = PR_EXACT.search(subject or "")
-    return bool(found) and int(found.group(1)) == int(number)
+    subject = subject or ""
+    found = PR_EXACT.search(subject)
+    if found and int(found.group(1)) == int(number):
+        return True
+    merged = MERGE_PR.search(subject)
+    return bool(merged) and int(merged.group(1)) == int(number)
 
 
 def pr_merge_commit(number):
@@ -643,6 +666,12 @@ def poll_sentences(text):
     return [part.strip() for part in re.split(r"(?<=[.!?])\s+", cleaned) if part.strip()]
 
 
+def active_poll_text(sentence):
+    clauses = [part.strip() for part in re.split(r"[;]", sentence) if part.strip()]
+    kept = [part for part in clauses if not NOT_A_POLL.search(part)]
+    return " ".join(kept)
+
+
 def _near(sentence, left, right, window=70):
     for a in left.finditer(sentence):
         for b in right.finditer(sentence):
@@ -651,30 +680,53 @@ def _near(sentence, left, right, window=70):
     return False
 
 
-def sentence_is_poll_figure(sentence):
-    if NOT_A_POLL.search(sentence):
+def sentence_poll_context(sentence):
+    text = active_poll_text(sentence)
+    if POLL_INSTRUCTION.search(text) or THRESHOLD_TALK.search(text):
         return False
-    figures = THRESHOLD_FIGURE.sub(" ", sentence)
-    figure_re = POLL_FIGURE
-    if not figure_re.search(figures):
+    return bool(POLL_WORD.search(text) or NAMED_POLLSTER.search(text) or POLLING_AT.search(text))
+
+
+def sentence_poll_figure(sentence):
+    text = THRESHOLD_FIGURE.sub(" ", active_poll_text(sentence))
+    return bool(POLL_FIGURE.search(text) or POLLING_AT.search(text))
+
+
+def sentence_is_poll_figure(sentence, neighbors=()):
+    text = active_poll_text(sentence)
+    if POLLING_AT.search(text) and not THRESHOLD_TALK.search(text):
+        return True
+    if THRESHOLD_TALK.search(text) or FORMULA_TALK.search(text):
         return False
-    context = POLL_WORD.search(sentence) or NAMED_POLLSTER.search(sentence)
-    if not context:
+    if not sentence_poll_figure(sentence):
         return False
-    tied = bool(NAMED_POLLSTER.search(sentence)) or _near(
-        figures, POLL_WORD, figure_re, window=120
-    )
-    if not tied:
+    figures = THRESHOLD_FIGURE.sub(" ", text)
+    if OFFICIAL_RESULT.search(text) and not _near(figures, POLL_WORD, POLL_FIGURE, window=40):
         return False
-    if OFFICIAL_RESULT.search(sentence) and not _near(figures, POLL_WORD, figure_re, window=40):
-        return False
-    return True
+    if sentence_poll_context(sentence):
+        if NAMED_POLLSTER.search(text):
+            return True
+        return _near(figures, POLL_WORD, POLL_FIGURE, window=120) or bool(POLLING_AT.search(text))
+    return any(sentence_poll_context(item) for item in neighbors)
 
 
 def poll_figure_lines(page_text):
     hits = []
+    sentences = []
     for number, line in enumerate(page_text.splitlines(), 1):
-        if any(sentence_is_poll_figure(sentence) for sentence in poll_sentences(line)):
+        for sentence in poll_sentences(line):
+            sentences.append((number, sentence))
+        for match in META_DESCRIPTION.finditer(line):
+            content = html.unescape(match.group(1) or match.group(2) or "")
+            for sentence in poll_sentences(content):
+                sentences.append((number, sentence))
+    for index, (number, sentence) in enumerate(sentences):
+        neighbors = []
+        if index:
+            neighbors.append(sentences[index - 1][1])
+        if index + 1 < len(sentences):
+            neighbors.append(sentences[index + 1][1])
+        if sentence_is_poll_figure(sentence, neighbors) and number not in hits:
             hits.append(number)
     return hits
 
@@ -1364,7 +1416,7 @@ def check_share_image(report, fetcher, page_url, parsed, base, path):
             page_url,
             "share_image",
             "info",
-            f"default share image (accepted); {og} returned 200 {type_note}",
+            f"default share image (accepted by Aryeh's share-image decision); {og} returned 200 {type_note}",
             resource=og,
         )
         return
@@ -1373,7 +1425,7 @@ def check_share_image(report, fetcher, page_url, parsed, base, path):
             page_url,
             "share_image",
             "info",
-            f"shared author image (accepted); {og} returned 200 {type_note}",
+            f"shared author image (accepted by Aryeh's share-image decision); {og} returned 200 {type_note}",
             resource=og,
         )
         return
@@ -2482,6 +2534,14 @@ def run_self_test():
         subject_matches_pr("Homepage Recent papers and hub descriptions (audit #2) (hold for Aryeh's yes) (#218)", 218),
         "N4 trailing (#218) matches",
     )
+    expect(
+        subject_matches_pr("Merge pull request #23 from Aryeh-LeibT/example", 23),
+        "N7 merge subject matches PR 23",
+    )
+    expect(
+        not subject_matches_pr("Merge pull request #234 from Aryeh-LeibT/example", 23),
+        "N7 merge subject for PR 234 does not match PR 23",
+    )
 
     expect(have_gh() in (True, False), "D7 have_gh returns a boolean even if gh is missing")
 
@@ -2540,6 +2600,11 @@ def run_self_test():
         for name in sorted(os.listdir(false_dir)):
             with open(os.path.join(false_dir, name), encoding="utf-8") as fh:
                 expect(not poll_figure_lines(fh.read()), f"N1 false-positive fixture {name} is ignored")
+    true_dir = os.path.join(fixture_dir, "poll-true")
+    if os.path.isdir(true_dir):
+        for name in sorted(os.listdir(true_dir)):
+            with open(os.path.join(true_dir, name), encoding="utf-8") as fh:
+                expect(poll_figure_lines(fh.read()), f"N6 poll fixture {name} is detected")
     real_pages = [
         "elections/brazil-2026/index.html",
         "he/elections/brazil-2026/index.html",
@@ -2553,6 +2618,7 @@ def run_self_test():
         "he/writing/the-61-that-isnt-there/index.html",
         "writing/the-branded-bus-and-the-brit.html",
         "writing/heaven-earth-witnesses-turnout-disqualification.html",
+        "writing/the-number-that-will-not-close.html",
     ]
     for rel in real_pages:
         path = os.path.join(ROOT, rel)
