@@ -1,0 +1,3 @@
+<p>The latest poll was published on Monday.</p>
+<h2>Results</h2>
+<p>Party A received 18 seats.</p>
