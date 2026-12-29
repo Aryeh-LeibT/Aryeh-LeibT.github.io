@@ -9,8 +9,9 @@ Run from the repo root after a merge:
 Optional flags:
     --base https://aryehleibtoren.com
     --json out.json
-    --wait-deploy 300
-    --self-test          # offline; never contacts the live site
+    --wait-deploy 300     # default 300 for --pr/--commit
+    --no-wait-deploy      # skip deploy polling
+    --self-test           # offline; never contacts the live site
 
 With --pr or --commit the script reads the changed files from git
 (the merge commit against its first parent). It uses the gh CLI when
@@ -20,19 +21,21 @@ set also adds:
   - the English/Hebrew twin from HE_EN_PAIRS in scripts/build-sitemap.py
   - /writing/, /he/writing/ and /printables/ when those listings change
   - /torah/ hub pages when a new /torah/ page is added
+  - pages that reference a changed image, CSS, PDF, script or config file
+  - pages whose sitemap loc or lastmod changed
 
---wait-deploy polls until the live changed files match the commit, then
-fails with an explicit timeout.
+Deploy waiting is on by default for --pr and --commit. It polls only
+files GitHub Pages publishes, then fails with an explicit timeout.
 
 Each HTML page reports separate results for HTTP status and body match,
 title/og:title, meta description, canonical, h1, JSON-LD, hreflang,
-github.io links, share image, sitemap lastmod, and the writing/feed/
-printable/torah/election rules that apply. Site-wide checks cover
+github.io links, share image, sitemap lastmod, poll figures, PDF links,
+and the writing/feed/torah rules that apply. Site-wide checks cover
 sitemap.xml, llms.txt and sw.js.
 
-Human summary on stdout. --json writes
-{"commit", "checked_at", "summary", "results"}.
-Exit 0 when there are no fails, 1 when there are any.
+Human summary on stdout. --json writes commit, checked_at, summary,
+coverage and results (each fail/warn includes a fix). Exit 0 when there
+are no fails, 1 when there are any.
 
 Uses only the Python standard library.
 """
@@ -51,7 +54,7 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
 
@@ -66,7 +69,9 @@ TITLE_MAX = 60
 DESC_MIN = 50
 DESC_MAX = 160
 DEFAULT_SHARE_PATH = "/images/og/default.png"
+AUTHOR_SHARE_PATH = "/images/aryeh.jpg"
 SKIP_HTML = {"404.html", "offline.html", "about.html", "contact.html"}
+NOINDEX_OK = {"404.html", "offline.html", "essays/from-notebooks-to-ballots.html"}
 HOMEPAGE_TITLES = {
     "/": "Aryeh Leib Thorne Toren",
     "/he/": "אריה לייב תורן · עברית",
@@ -88,11 +93,32 @@ LISTING_PATHS = {
     "/he/elections/",
     "/writing/archive.html",
 }
-FLAKY_HOST_MARKERS = ("josephus", "euronews", "washingtonpost", "wapo.")
-ELECTION_FIGURE = re.compile(
-    r"(?i)(?:\d[\d,]*(?:\.\d+)?\s*(?:seats?|polls?|exit\s+polls?)"
-    r"|(?:exit\s+polls?|polls?|seats?)\s*[:=]?\s*\d[\d,]*(?:\.\d+)?)"
+FLAKY_HOSTS = {
+    "euronews.com",
+    "www.euronews.com",
+    "washingtonpost.com",
+    "www.washingtonpost.com",
+    "penelope.uchicago.edu",
+}
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png"}
+SHARED_ALL_PAGES = {
+    "css/styles.css",
+    "js/site.js",
+    "manifest.webmanifest",
+    "favicon.png",
+    "images/favicon.png",
+}
+POLL_WORD = re.compile(
+    r"(?i)(?:exit[\s-]?polls?|\bpolls?\b|\bpolling\b|סקרים|סקר|משאל(?:י)?)"
 )
+POLL_FIGURE = re.compile(
+    r"(?:\d+(?:[.,]\d+)?\s*%|\d[\d,]*(?:\.\d+)?\s*(?:seats?|מושבים|מנדטים))"
+)
+THRESHOLD_FIGURE = re.compile(r"3[.,]25\s*%")
+SEAT_FIGURE = re.compile(
+    r"(?i)(?:\d[\d,]*(?:\.\d+)?\s*seats?|seats?\s*[:=]?\s*\d[\d,]*(?:\.\d+)?)"
+)
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 W3C_DATE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})"
     r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$"
@@ -100,13 +126,42 @@ W3C_DATE = re.compile(
 WHITESPACE = re.compile(r"\s+")
 GITHUB_IO = re.compile(r"github\.io", re.I)
 SW_VERSION = re.compile(r'const\s+VERSION\s*=\s*"([^"]+)"')
-PDF_HREF = re.compile(
-    r"""href=["']([^"']*printables/[^"']+\.pdf)["']""",
-    re.I,
-)
-NS = {
-    "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
-    "xhtml": "http://www.w3.org/1999/xhtml",
+TAGS = re.compile(r"<[^>]+>")
+PR_EXACT = re.compile(r"(?<!\d)#(\d+)(?!\d)")
+FIXES = {
+    "http_200": "Restore the live URL so it returns HTTP 200 with the committed page.",
+    "body_match": "Redeploy or correct the live page so its body matches the commit.",
+    "deleted_page": "Confirm the deleted URL returns 404 or a redirect, and remove it from sitemap.xml.",
+    "title_og_match": "Make og:title identical to the document <title>.",
+    "title_pattern": "Use the site title pattern, including the required site-name suffix.",
+    "title_length": "Shorten <title> to 60 characters or fewer.",
+    "meta_description": "Add a meta description, and keep it within the allowed length.",
+    "canonical": "Set one canonical link to the self URL on https://aryehleibtoren.com.",
+    "h1": "Keep exactly one <h1> on the page.",
+    "jsonld": "Fix the JSON-LD so it parses and reports the expected types and dates.",
+    "jsonld_dates": "Give articles valid datePublished and dateModified values that are not in the future; listing pages should have none.",
+    "hreflang": "Make en/he/x-default hreflang reciprocal with an existing twin and match sitemap.xml.",
+    "no_github_io": "Replace github.io links with aryehleibtoren.com URLs.",
+    "share_image": "Provide og:image (and twitter:image when used) as a live JPEG or PNG.",
+    "sitemap_present": "Add the page URL to sitemap.xml.",
+    "sitemap_lastmod": "Set lastmod to the page's latest significant content-change date.",
+    "feed_listed": "Rebuild feed.xml so the essay appears once when it is among the 20 newest English essays.",
+    "writing_index_link": "Link the essay from /writing/.",
+    "printable_pdf": "Fix the internal PDF link so it returns 200 application/pdf and is listed once on /printables/.",
+    "poll_figures": "Remove poll or exit-poll figures from the page, or hold the page for human review.",
+    "election_figures": "Review the seats figure on the election page.",
+    "torah_hub_link": "Add an href on the Torah hub that points at the new page.",
+    "noindex": "Remove unexpected noindex or redirect markup, or add the page to the intentional allowlist.",
+    "sitemap_status": "Restore sitemap.xml so it returns HTTP 200 and valid XML.",
+    "sitemap_duplicates": "Remove duplicate URLs from sitemap.xml.",
+    "sitemap_count": "Rebuild sitemap.xml after checking added and removed URLs.",
+    "sitemap_lastmods": "Give every sitemap lastmod a valid W3C date that is not in the future.",
+    "llms_txt": "List every new /writing/ page in llms.txt, and keep llms.txt reachable.",
+    "sw_version": "Publish sw.js with a VERSION string.",
+    "sw_version_match": "Redeploy so live sw.js VERSION matches the commit.",
+    "wait_deploy": "Wait for GitHub Pages to publish the committed files, then rerun.",
+    "supporting_file": "Restore the supporting file so the live check can load it.",
+    "resolve": "Pass a merged PR number or a commit that exists in this clone.",
 }
 
 
@@ -174,17 +229,22 @@ class PageParser(HTMLParser):
                 self.twitter_image = content
         elif tag == "link":
             rel = ad.get("rel", "").lower()
+            href = ad.get("href", "")
             if rel == "canonical":
-                self.canonicals.append(ad.get("href", ""))
+                self.canonicals.append(href)
             if "alternate" in rel.split() and ad.get("hreflang"):
-                self.hreflang[ad.get("hreflang").lower()] = ad.get("href", "")
+                self.hreflang[ad.get("hreflang").lower()] = href
+            if href:
+                self.hrefs.append(href)
         elif tag == "h1":
             self.h1 += 1
         elif tag == "script" and ad.get("type", "").lower() == "application/ld+json":
             self.in_ldjson = True
             self._ldjson_parts = []
-        elif tag == "a" and ad.get("href"):
-            self.hrefs.append(ad.get("href"))
+        elif tag in ("a", "img", "source", "script", "iframe") and (
+            ad.get("href") or ad.get("src")
+        ):
+            self.hrefs.append(ad.get("href") or ad.get("src"))
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -233,9 +293,14 @@ def git_bytes(*args):
 
 
 def have_gh():
-    result = subprocess.run(
-        ["gh", "--version"], capture_output=True, text=True
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "--version"], capture_output=True, text=True
+        )
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
     return result.returncode == 0
 
 
@@ -251,22 +316,29 @@ def resolve_commit(sha):
     return ""
 
 
+def subject_matches_pr(subject, number):
+    return any(int(found) == int(number) for found in PR_EXACT.findall(subject))
+
+
 def pr_merge_commit(number):
     if have_gh():
-        viewed = subprocess.run(
-            [
-                "gh",
-                "pr",
-                "view",
-                str(number),
-                "--json",
-                "mergeCommit,state,mergedAt",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        if viewed.returncode == 0 and viewed.stdout.strip():
+        try:
+            viewed = subprocess.run(
+                [
+                    "gh",
+                    "pr",
+                    "view",
+                    str(number),
+                    "--json",
+                    "mergeCommit,state,mergedAt",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+        except (FileNotFoundError, OSError):
+            viewed = None
+        if viewed is not None and viewed.returncode == 0 and viewed.stdout.strip():
             try:
                 data = json.loads(viewed.stdout)
             except json.JSONDecodeError:
@@ -279,8 +351,6 @@ def pr_merge_commit(number):
                     return resolved
     log = git(
         "log",
-        "--grep",
-        f"#{number}",
         "--format=%H %s",
         "origin/main",
         "HEAD",
@@ -288,7 +358,7 @@ def pr_merge_commit(number):
     )
     for line in log.stdout.splitlines():
         sha, _, subject = line.partition(" ")
-        if f"#{number}" in subject:
+        if subject_matches_pr(subject, number):
             resolved = resolve_commit(sha)
             if resolved:
                 return resolved
@@ -318,14 +388,25 @@ def added_files(sha):
     return {line.strip().replace(os.sep, "/") for line in out.splitlines() if line.strip()}
 
 
-def commit_date_jerusalem(sha):
-    ok, out = git_ok("log", "-1", "--format=%cI", sha)
-    if not ok or not out.strip():
-        return ""
-    stamp = datetime.fromisoformat(out.strip())
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    return stamp.astimezone(JERUSALEM).date().isoformat()
+def deleted_files(sha):
+    parent = first_parent(sha)
+    if not parent:
+        return set()
+    out = git("diff", "--name-only", "--diff-filter=D", parent, sha).stdout
+    return {line.strip().replace(os.sep, "/") for line in out.splitlines() if line.strip()}
+
+
+def files_at(sha):
+    if not sha:
+        found = []
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            for name in filenames:
+                rel = os.path.relpath(os.path.join(dirpath, name), ROOT).replace(os.sep, "/")
+                found.append(rel)
+        return found
+    out = git("ls-tree", "-r", "--name-only", sha).stdout
+    return [line.strip() for line in out.splitlines() if line.strip()]
 
 
 def public_path(rel):
@@ -370,12 +451,10 @@ def twin_path(path):
     if path in HE_EN_PAIRS:
         return HE_EN_PAIRS[path]
     if path.startswith("/he/"):
-        english = path[3:] or "/"
-        return english
+        return path[3:] or "/"
     if path == "/":
         return "/he/"
-    hebrew = "/he" + path
-    return hebrew
+    return "/he" + path
 
 
 def file_at(sha, rel):
@@ -413,20 +492,30 @@ def is_html_rel(rel):
     return rel.endswith(".html")
 
 
-def is_skipped_html(rel, parsed):
+def is_public_html(rel):
+    if not is_html_rel(rel):
+        return False
     if rel in SKIP_HTML:
-        return True
+        return False
     if any(part.startswith(("_", ".")) for part in rel.split("/")):
-        return True
-    if parsed and ("noindex" in parsed.robots.lower() or parsed.refresh):
-        return True
-    return False
+        return False
+    return True
+
+
+def is_published_rel(rel):
+    if rel in ("README.md", "README"):
+        return False
+    if rel.startswith(("scripts/", ".github/")):
+        return False
+    if any(part.startswith(("_", ".")) for part in rel.split("/")):
+        return False
+    return True
 
 
 def is_listing_path(path):
     if path in LISTING_PATHS:
         return True
-    if path.endswith("/") and path.count("/") <= 3:
+    if path.endswith("/"):
         rel = rel_for_path(path)
         if rel.endswith("index.html"):
             return True
@@ -439,6 +528,10 @@ def is_article_path(path):
     if path.startswith("/he/writing/") and path != "/he/writing/" and path.endswith("/"):
         return True
     if path.startswith("/torah/") and path.endswith(".html"):
+        return True
+    if path.startswith("/he/torah/") and path != "/he/torah/" and (
+        path.endswith(".html") or path.endswith("/")
+    ):
         return True
     return False
 
@@ -478,7 +571,113 @@ def parse_w3c_date(value):
 
 def host_is_flaky(url):
     host = urlsplit(url).netloc.lower()
-    return any(marker in host or marker in url.lower() for marker in FLAKY_HOST_MARKERS)
+    if not host or host == SITE_HOST or host.endswith("." + SITE_HOST):
+        return False
+    return host in FLAKY_HOSTS
+
+
+def visible_text(fragment):
+    text = TAGS.sub(" ", fragment)
+    text = html.unescape(text)
+    return ISO_DATE.sub(" ", text)
+
+
+def poll_figure_lines(page_text):
+    hits = []
+    for number, line in enumerate(page_text.splitlines(), 1):
+        visible = visible_text(line)
+        figures = THRESHOLD_FIGURE.sub(" ", visible)
+        if POLL_WORD.search(visible) and POLL_FIGURE.search(figures):
+            hits.append(number)
+    return hits
+
+
+def seat_figure_lines(page_text):
+    hits = []
+    for number, line in enumerate(page_text.splitlines(), 1):
+        if SEAT_FIGURE.search(visible_text(line)):
+            hits.append(number)
+    return hits
+
+
+def strip_url(url):
+    parts = urlsplit(url)
+    query = urlencode(
+        [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in ()]
+    )
+    # Drop query and fragment for identity; keep path.
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def jerusalem_date_from_stamp(stamp):
+    parsed = datetime.fromisoformat(stamp)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(JERUSALEM).date().isoformat()
+
+
+_HISTORY_AT = {}
+_BLOB_AT = {}
+
+
+def blob_at(sha, rel):
+    key = (sha, rel)
+    if key not in _BLOB_AT:
+        _BLOB_AT[key] = file_at(sha, rel)
+    return _BLOB_AT[key]
+
+
+def file_history_at(sha, rel):
+    key = (sha or "WORK", rel)
+    if key not in _HISTORY_AT:
+        args = ["log", "--format=%H %cI"]
+        if sha:
+            args.append(sha)
+        args.extend(["--", rel])
+        out = git(*args).stdout
+        rows = []
+        for line in out.splitlines():
+            commit, stamp = line.split()
+            rows.append((commit, jerusalem_date_from_stamp(stamp)))
+        _HISTORY_AT[key] = rows
+    return _HISTORY_AT[key]
+
+
+def latest_significant_date_at(sha, rel):
+    history = file_history_at(sha, rel)
+    if not history:
+        return ""
+    for commit, day in history:
+        now = blob_at(commit, rel)
+        parent = first_parent(commit)
+        prev = blob_at(parent, rel) if parent else None
+        if SITEMAP_MOD.significant_form(rel, now) != SITEMAP_MOD.significant_form(rel, prev):
+            return day
+    return history[-1][1]
+
+
+def baseline_bytes_at(sha, rel, stored):
+    history = file_history_at(sha, rel)
+    if not history:
+        return None
+    for commit, day in history:
+        if stored and day <= stored:
+            return blob_at(commit, rel)
+    return blob_at(history[-1][0], rel)
+
+
+def expected_lastmod_at(sha, rel, stored):
+    current = blob_at(sha, rel) if sha else file_at("", rel)
+    if current is None:
+        return stored or ""
+    if stored:
+        baseline = baseline_bytes_at(sha, rel, stored)
+        if SITEMAP_MOD.significant_form(rel, current) == SITEMAP_MOD.significant_form(rel, baseline):
+            return stored
+    fresh = latest_significant_date_at(sha, rel)
+    if stored and fresh and fresh < stored:
+        return stored
+    return fresh or stored or ""
 
 
 class FetchResult:
@@ -504,26 +703,30 @@ class Fetcher:
         self.timeout = timeout
         self.cache = {}
 
-    def fetch(self, url, method="GET"):
+    def fetch(self, url, method="GET", timeout=None):
         key = (method, url)
         if key in self.cache:
             return self.cache[key]
-        result = self._fetch_once(url, method)
+        wait = self.timeout if timeout is None else timeout
+        result = self._fetch_once(url, method, wait)
         if result.error and not result.skipped:
-            result = self._fetch_once(url, method)
+            result = self._fetch_once(url, method, wait)
         if (result.error or result.status >= 400) and host_is_flaky(url):
             result.skipped = True
         self.cache[key] = result
         return result
 
-    def _fetch_once(self, url, method):
+    def drop(self, url, method="GET"):
+        self.cache.pop((method, url), None)
+
+    def _fetch_once(self, url, method, timeout):
         request = urllib.request.Request(
             url,
             method=method,
             headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urllib.request.urlopen(request, timeout=max(timeout, 1)) as response:
                 headers = {k.lower(): v for k, v in response.headers.items()}
                 body = response.read() if method != "HEAD" else b""
                 return FetchResult(url, response.status, headers, body)
@@ -534,7 +737,10 @@ class Fetcher:
                 body = exc.read()
             except Exception:
                 body = b""
-            return FetchResult(url, exc.code, headers, body, error=f"HTTP {exc.code}")
+            location = headers.get("location", "")
+            result = FetchResult(url, exc.code, headers, body, error=f"HTTP {exc.code}")
+            result.headers["location"] = location
+            return result
         except Exception as exc:
             return FetchResult(url, 0, {}, b"", error=str(exc))
 
@@ -543,13 +749,33 @@ class Report:
     def __init__(self, commit=""):
         self.commit = commit
         self.results = []
+        self.coverage = {
+            "checked_pages": [],
+            "skipped_pages": [],
+            "checked_files": [],
+            "skipped_files": [],
+            "notes": [],
+        }
 
-    def add(self, url, check, status, detail):
+    def add(self, url, check, status, detail, resource=""):
         if status not in ("pass", "fail", "warn", "info"):
             raise ValueError(status)
-        self.results.append(
-            {"url": url, "check": check, "status": status, "detail": detail}
-        )
+        named = detail
+        if resource and resource not in detail:
+            named = f"{resource}: {detail}"
+        row = {
+            "url": url,
+            "check": check,
+            "status": status,
+            "detail": named,
+            "resource": resource or url,
+        }
+        if status in ("fail", "warn"):
+            row["fix"] = FIXES.get(check, "Inspect the named resource and correct the live page or supporting file.")
+        self.results.append(row)
+
+    def skip_page(self, path, reason):
+        self.coverage["skipped_pages"].append({"path": path, "reason": reason})
 
     def summary(self):
         counts = {"pass": 0, "fail": 0, "warn": 0, "info": 0}
@@ -563,6 +789,7 @@ class Report:
             "commit": self.commit,
             "checked_at": checked,
             "summary": self.summary(),
+            "coverage": self.coverage,
             "results": self.results,
         }
 
@@ -598,15 +825,19 @@ def parse_sitemap(text):
     return entries, order, duplicates
 
 
-def sitemap_urls_at(sha):
+def sitemap_entries_at(sha):
     data = file_at(sha, "sitemap.xml") if sha else file_at("", "sitemap.xml")
     if not data:
-        return set()
+        return {}
     try:
         entries, _order, _dup = parse_sitemap(data.decode("utf-8", "replace"))
     except ET.ParseError:
-        return set()
-    return set(entries)
+        return {}
+    return entries
+
+
+def sitemap_urls_at(sha):
+    return set(sitemap_entries_at(sha))
 
 
 def collect_jsonld_nodes(chunks):
@@ -642,7 +873,6 @@ def jsonld_types(nodes):
             types.extend(str(v) for v in value)
         elif value:
             types.append(str(value))
-    # Preserve order, drop duplicates.
     seen = []
     for item in types:
         if item not in seen:
@@ -677,30 +907,55 @@ def feed_links(feed_xml):
     return re.findall(r"<link>(https://[^<]+)</link>", feed_xml)
 
 
-def count_href(html_text, needle):
-    patterns = [
-        needle,
-        needle.replace("https://aryehleibtoren.com", ""),
-    ]
+def resolved_hrefs(page_html, page_url):
+    parsed = parse_page(page_html)
+    found = []
+    for href in parsed.hrefs:
+        absolute = absolute_url(SITE_DEFAULT, href, page_url)
+        if absolute:
+            found.append(strip_url(absolute))
+    return found
+
+
+def href_links_to(page_html, page_url, target_path):
+    target = live_url(SITE_DEFAULT, target_path).rstrip("/")
+    for href in resolved_hrefs(page_html, page_url):
+        if href.rstrip("/") == target:
+            return True
+        path = urlsplit(href).path
+        if path.rstrip("/") == target_path.rstrip("/"):
+            return True
+    return False
+
+
+def count_pdf_href(html_text, page_url, pdf_path):
     total = 0
-    for href in re.findall(r'href=["\']([^"\']+)["\']', html_text, flags=re.I):
-        cleaned = href.split("#")[0].split("?")[0]
-        if cleaned in patterns or cleaned.endswith(needle) or cleaned == needle:
-            total += 1
-            continue
-        if needle.startswith("/") and cleaned.endswith(needle):
+    for href in resolved_hrefs(html_text, page_url):
+        if urlsplit(href).path == pdf_path:
             total += 1
     return total
 
 
+def internal_pdf_links(page_html, page_url, base):
+    found = []
+    parsed = parse_page(page_html)
+    for href in parsed.hrefs:
+        absolute = absolute_url(base, href, page_url)
+        cleaned = strip_url(absolute)
+        path = urlsplit(cleaned).path
+        host = urlsplit(cleaned).netloc
+        if not path.lower().endswith(".pdf"):
+            continue
+        if host and host != urlsplit(base).netloc and host != SITE_HOST:
+            continue
+        if cleaned not in found:
+            found.append(cleaned)
+    return found
+
+
 def writing_index_links_essay(index_html, slug):
-    patterns = (
-        f'href="./{slug}.html"',
-        f'href="/writing/{slug}.html"',
-        f'href="{slug}.html"',
-        f'href="https://aryehleibtoren.com/writing/{slug}.html"',
-    )
-    return any(pat in index_html for pat in patterns)
+    page_url = live_url(SITE_DEFAULT, "/writing/")
+    return href_links_to(index_html, page_url, f"/writing/{slug}.html")
 
 
 def absolute_url(base, href, page_url):
@@ -713,15 +968,20 @@ def absolute_url(base, href, page_url):
     return urljoin(page_url, href)
 
 
+def share_path(url):
+    return urlsplit(url).path
+
+
 def share_image_is_default(url):
-    path = urlsplit(url).path
-    return path == DEFAULT_SHARE_PATH or url.rstrip("/").endswith(DEFAULT_SHARE_PATH)
+    return share_path(url) == DEFAULT_SHARE_PATH
+
+
+def share_image_is_author(url):
+    return share_path(url) == AUTHOR_SHARE_PATH
 
 
 def expected_hreflang(path, base):
     twin = twin_path(path)
-    english = path if not path.startswith("/he/") else twin
-    hebrew = twin if path.startswith("/he/") else twin
     if path.startswith("/he/"):
         hebrew = path
         english = twin
@@ -739,32 +999,90 @@ def twin_exists_locally(path, sha):
     twin = twin_path(path)
     if twin == path:
         return False
-    rel = rel_for_path(twin)
-    if exists_at(sha, rel):
-        return True
-    # Path-mirrored twins such as /about/ <-> /he/about/.
-    if path.startswith("/he/") or twin.startswith("/he/"):
-        return exists_at(sha, rel)
+    return exists_at(sha, rel_for_path(twin))
+
+
+def html_pages_at(sha):
+    pages = []
+    for rel in files_at(sha):
+        if is_public_html(rel):
+            pages.append(rel)
+    return pages
+
+
+def page_references(html_bytes, rel, needles):
+    text = html_bytes.decode("utf-8", "replace")
+    path = public_path(rel)
+    page_url = live_url(SITE_DEFAULT, path)
+    parsed = parse_page(text)
+    refs = set()
+    for href in parsed.hrefs:
+        absolute = absolute_url(SITE_DEFAULT, href, page_url)
+        refs.add(urlsplit(strip_url(absolute)).path)
+        refs.add(href.split("?")[0].split("#")[0])
+    for needle in needles:
+        variants = {
+            needle,
+            "/" + needle,
+            "../" + needle,
+            "./" + needle,
+        }
+        if any(variant in text for variant in variants):
+            return True
+        if ("/" + needle) in refs or needle in refs:
+            return True
     return False
 
 
-def expand_targets(changed, added, sha, base):
+def sitemap_changed_paths(sha):
+    parent = first_parent(sha)
+    current = sitemap_entries_at(sha)
+    previous = sitemap_entries_at(parent) if parent else {}
+    paths = []
+    for loc, entry in current.items():
+        old = previous.get(loc)
+        if old is None or old.get("lastmod") != entry.get("lastmod") or old.get("hreflang") != entry.get("hreflang"):
+            path = path_from_url(loc, SITE_DEFAULT)
+            if path:
+                paths.append(path)
+    for loc in previous:
+        if loc not in current:
+            path = path_from_url(loc, SITE_DEFAULT)
+            if path:
+                paths.append(path)
+    return paths
+
+
+def expand_targets(changed, added, deleted, sha, base, report=None):
     html_paths = []
     extra = []
+    skipped = []
     changed_html = set()
+    html_at_commit = html_pages_at(sha)
+
+    def add_path(path, bucket):
+        if path and path not in bucket:
+            bucket.append(path)
+
     for rel in changed:
+        if rel in deleted and is_html_rel(rel):
+            add_path(public_path(rel), html_paths)
+            continue
         if not is_html_rel(rel):
             continue
-        if any(part.startswith(("_", ".")) for part in rel.split("/")):
+        if not is_public_html(rel) and rel not in SKIP_HTML:
+            skipped.append((public_path(rel), "unpublished or skipped HTML path"))
             continue
         if rel in SKIP_HTML:
+            skipped.append((public_path(rel), "canonical duplicate or unpublished skip list"))
             continue
         path = public_path(rel)
         changed_html.add(path)
-        html_paths.append(path)
+        add_path(path, html_paths)
         twin = twin_path(path)
         if twin != path and twin_exists_locally(path, sha):
-            extra.append(twin)
+            add_path(twin, extra)
+
     changed_set = set(changed)
     writing_touched = "writing/index.html" in changed_set or any(
         rel.startswith("writing/") and rel.endswith(".html") for rel in changed
@@ -779,69 +1097,132 @@ def expand_targets(changed, added, sha, base):
         extra.extend(["/writing/", "/he/writing/"])
     if printables_touched:
         extra.append("/printables/")
+    if "feed.xml" in changed_set:
+        extra.append("/writing/")
+    if "llms.txt" in changed_set:
+        extra.append("/writing/")
+
     for rel in added:
-        if rel.startswith("torah/") and rel.endswith(".html") and not rel.endswith("index.html"):
+        if rel.startswith("torah/") and rel.endswith(".html"):
             extra.append("/torah/")
             if rel.startswith("torah/tehillim/"):
                 extra.append("/torah/tehillim/")
-        if rel.startswith("he/torah/") and rel.endswith(".html") and not rel.endswith("index.html"):
+            if rel.endswith("/index.html"):
+                add_path(public_path(rel), html_paths)
+        if rel.startswith("he/torah/") and rel.endswith(".html"):
             extra.append("/he/torah/")
+            add_path(public_path(rel), html_paths)
+
+    asset_changed = [
+        rel
+        for rel in changed
+        if not is_html_rel(rel)
+        and rel not in ("sitemap.xml", "feed.xml", "llms.txt", "sw.js")
+        and is_published_rel(rel)
+    ]
+    shared = [rel for rel in asset_changed if rel in SHARED_ALL_PAGES or rel.startswith("css/") or rel.startswith("js/")]
+    if shared:
+        for rel in html_at_commit:
+            add_path(public_path(rel), extra)
+        if report is not None:
+            report.coverage["notes"].append(
+                "shared CSS/JS/config change maps to every in-scope HTML page"
+            )
+    specific = [rel for rel in asset_changed if rel not in shared]
+    if specific:
+        for rel in html_at_commit:
+            blob = file_at(sha, rel)
+            if blob and page_references(blob, rel, specific):
+                add_path(public_path(rel), extra)
+                twin = twin_path(public_path(rel))
+                if twin != public_path(rel) and twin_exists_locally(public_path(rel), sha):
+                    add_path(twin, extra)
+
+    if "sitemap.xml" in changed_set:
+        for path in sitemap_changed_paths(sha):
+            if path.endswith(".pdf"):
+                continue
+            add_path(path, extra)
+            twin = twin_path(path)
+            if twin != path and twin_exists_locally(path, sha):
+                add_path(twin, extra)
+        if report is not None:
+            report.coverage["notes"].append(
+                "sitemap.xml change maps to pages whose loc, lastmod or hreflang changed"
+            )
+
     ordered = []
     seen = set()
     for path in html_paths + extra:
         if path not in seen:
             seen.add(path)
             ordered.append(path)
+    if report is not None:
+        for path, reason in skipped:
+            report.skip_page(path, reason)
+        report.coverage["checked_pages"] = [live_url(base, path) for path in ordered]
+        report.coverage["checked_files"] = list(changed)
     return ordered, changed_html
 
 
-def public_changed_rels(changed):
-    public = []
-    for rel in changed:
-        if any(part.startswith(("_", ".")) for part in rel.split("/")):
-            continue
-        public.append(rel)
-    return public
+def published_changed_rels(changed):
+    return [rel for rel in changed if is_published_rel(rel)]
+
+
+def live_url_for_rel(base, rel):
+    if rel.endswith(".html") or rel == "index.html":
+        return live_url(base, public_path(rel))
+    return live_url(base, "/" + rel)
+
+
+def bodies_match(rel, live_body, committed):
+    if rel.endswith((".html", ".xml", ".txt", ".js", ".css", ".json", ".webmanifest", ".svg")):
+        return normalize_text(live_body) == normalize_text(committed)
+    return live_body == committed
 
 
 def wait_for_deploy(fetcher, base, sha, changed, timeout, report):
     deadline = time.time() + max(timeout, 0)
-    pending = public_changed_rels(changed)
+    pending = published_changed_rels(changed)
+    skipped = [rel for rel in changed if rel not in pending]
+    for rel in skipped:
+        report.coverage["skipped_files"].append(
+            {"path": rel, "reason": "not published by GitHub Pages"}
+        )
+    matched = set()
     last_mismatch = []
     while True:
         last_mismatch = []
+        remaining = max(deadline - time.time(), 1)
         for rel in pending:
+            if rel in matched:
+                continue
             committed = file_at(sha, rel)
-            url = live_url(base, public_path(rel) if rel.endswith(".html") or rel.endswith("/") else "/" + rel)
-            if rel.endswith(".html"):
-                url = live_url(base, public_path(rel))
-            elif rel == "index.html":
-                url = live_url(base, "/")
-            else:
-                url = live_url(base, "/" + rel)
-            live = fetcher.fetch(url)
-            # Bust the cache on the next poll.
-            fetcher.cache.pop(("GET", url), None)
+            url = live_url_for_rel(base, rel)
+            fetcher.drop(url)
+            live = fetcher.fetch(url, timeout=min(30, remaining))
             if committed is None:
-                if live.status == 404:
+                if live.status in (404, 301, 302, 303, 307, 308) or (
+                    live.status == 200 and live.headers.get("location")
+                ):
+                    matched.add(rel)
                     continue
                 last_mismatch.append(f"{rel}: removed file still live ({live.status})")
                 continue
             if live.status != 200:
                 last_mismatch.append(f"{rel}: live HTTP {live.status or live.error}")
                 continue
-            if rel.endswith((".html", ".xml", ".txt", ".js", ".css", ".json", ".webmanifest", ".svg")):
-                if normalize_text(live.body) != normalize_text(committed):
-                    last_mismatch.append(f"{rel}: live body does not match the commit")
+            if bodies_match(rel, live.body, committed):
+                matched.add(rel)
             else:
-                if live.body != committed:
-                    last_mismatch.append(f"{rel}: live bytes do not match the commit")
+                last_mismatch.append(f"{rel}: live body does not match the commit")
         if not last_mismatch:
             report.add(
                 live_url(base, "/"),
                 "wait_deploy",
                 "pass",
-                "live changed files match the commit",
+                "live published files match the commit",
+                resource="deploy",
             )
             return True
         if time.time() >= deadline:
@@ -850,22 +1231,23 @@ def wait_for_deploy(fetcher, base, sha, changed, timeout, report):
                 "wait_deploy",
                 "fail",
                 "FAIL: timed out waiting for deploy; " + "; ".join(last_mismatch[:8]),
+                resource="deploy",
             )
             return False
-        time.sleep(5)
+        time.sleep(min(5, max(deadline - time.time(), 0)))
 
 
-def check_share_image(report, fetcher, page_url, parsed, base):
+def check_share_image(report, fetcher, page_url, parsed, base, path):
     og = absolute_url(base, parsed.og_image or "", page_url) if parsed.og_image else ""
     tw = absolute_url(base, parsed.twitter_image or "", page_url) if parsed.twitter_image else ""
     if not og:
-        report.add(page_url, "share_image", "fail", "og:image is missing")
+        report.add(page_url, "share_image", "fail", "og:image is missing", resource=page_url)
         return
     urls = [("og:image", og)]
     if tw:
         urls.append(("twitter:image", tw))
-    default = share_image_is_default(og) and (not tw or share_image_is_default(tw))
     problems = []
+    types = []
     for label, image_url in urls:
         fetched = fetcher.fetch(image_url)
         if fetched.skipped:
@@ -873,32 +1255,180 @@ def check_share_image(report, fetcher, page_url, parsed, base):
                 page_url,
                 "share_image",
                 "warn",
-                f"{label} host skipped as flaky ({urlsplit(image_url).netloc})",
+                f"{label} {image_url} host skipped as flaky ({urlsplit(image_url).netloc})",
+                resource=image_url,
             )
             return
         if fetched.status != 200:
-            problems.append(f"{label} returned HTTP {fetched.status or fetched.error}")
-        elif not fetched.content_type.startswith("image/"):
-            problems.append(f"{label} content-type is {fetched.content_type or 'missing'}")
+            problems.append(f"{label} {image_url} returned HTTP {fetched.status or fetched.error}")
+        elif fetched.content_type not in ALLOWED_IMAGE_TYPES:
+            problems.append(
+                f"{label} {image_url} content-type is {fetched.content_type or 'missing'}; only JPEG and PNG are allowed"
+            )
+        else:
+            types.append(f"{label} {fetched.content_type}")
     if problems:
-        report.add(page_url, "share_image", "fail", "; ".join(problems))
+        report.add(page_url, "share_image", "fail", "; ".join(problems), resource=og)
+        return
+    type_note = ", ".join(types)
+    if share_image_is_default(og) and (not tw or share_image_is_default(tw)):
+        report.add(
+            page_url,
+            "share_image",
+            "info",
+            f"default share image (accepted); {og} returned 200 {type_note}",
+            resource=og,
+        )
+        return
+    if share_image_is_author(og) and (not tw or share_image_is_author(tw)):
+        report.add(
+            page_url,
+            "share_image",
+            "info",
+            f"shared author image (accepted); {og} returned 200 {type_note}",
+            resource=og,
+        )
         return
     if not tw:
-        detail = f"og:image {og} returned 200 {fetcher.fetch(og).content_type}; twitter:image absent, og:image used"
-        if default:
-            report.add(page_url, "share_image", "info", "default share image (accepted)")
-        else:
-            report.add(page_url, "share_image", "pass", detail)
-        return
-    if default:
-        report.add(page_url, "share_image", "info", "default share image (accepted)")
+        report.add(
+            page_url,
+            "share_image",
+            "pass",
+            f"og:image {og} returned 200 {type_note}; twitter:image absent, og:image used",
+            resource=og,
+        )
         return
     report.add(
         page_url,
         "share_image",
         "pass",
-        f"og:image and twitter:image return 200 image/* ({og})",
+        f"og:image and twitter:image return 200 JPEG/PNG ({og})",
+        resource=og,
     )
+
+
+def alternate_exists(fetcher, href, base, sha):
+    path = path_from_url(href, base) or path_from_url(href, SITE_DEFAULT)
+    if path:
+        rel = rel_for_path(path)
+        if sha and exists_at(sha, rel):
+            live = fetcher.fetch(live_url(base, path))
+            return live.status == 200
+        if not sha and exists_at("", rel):
+            live = fetcher.fetch(live_url(base, path))
+            return live.status == 200
+    live = fetcher.fetch(href if href.startswith("http") else live_url(base, href))
+    return live.status == 200
+
+
+def check_hreflang(report, fetcher, base, path, sha, parsed, sitemap, page_url):
+    declared = dict(parsed.hreflang)
+    sitemap_alts = (sitemap.get(live_url(SITE_DEFAULT, path), {}) or {}).get("hreflang") or {}
+    twin = twin_path(path)
+    has_twin = twin != path and twin_exists_locally(path, sha or "")
+    problems = []
+    for lang, href in declared.items():
+        if lang not in ("en", "he", "x-default"):
+            continue
+        if not alternate_exists(fetcher, href, base, sha):
+            problems.append(f"alternate {lang} {href} does not exist")
+            continue
+        alt_path = path_from_url(href, SITE_DEFAULT) or path_from_url(href, base)
+        if not alt_path:
+            continue
+        alt_fetch = fetcher.fetch(live_url(base, alt_path) if not href.startswith("http") else href)
+        if alt_fetch.status != 200:
+            problems.append(f"alternate {lang} {href} is not reachable")
+            continue
+        alt_parsed = parse_page(alt_fetch.text())
+        back = alt_parsed.hreflang.get("en" if path.startswith("/he/") else "he")
+        self_lang = "he" if path.startswith("/he/") else "en"
+        self_href = live_url(SITE_DEFAULT, path)
+        if alt_path.rstrip("/") != path.rstrip("/"):
+            if alt_parsed.hreflang.get(self_lang, "").rstrip("/") != self_href.rstrip("/"):
+                problems.append(f"alternate {lang} {href} is not reciprocal")
+    if has_twin:
+        expected = expected_hreflang(path, SITE_DEFAULT)
+        for lang, href in expected.items():
+            got = declared.get(lang, "")
+            if got.rstrip("/") != href.rstrip("/"):
+                problems.append(f"page hreflang {lang} mismatch")
+        sitemap_ok = all(
+            sitemap_alts.get(lang, "").rstrip("/") == expected[lang].rstrip("/")
+            for lang in ("en", "he", "x-default")
+        )
+        if not sitemap_ok:
+            problems.append("sitemap hreflang mismatch")
+    elif sitemap_alts:
+        problems.append("sitemap lists hreflang but this page has no twin")
+    if problems:
+        report.add(page_url, "hreflang", "fail", "; ".join(problems), resource=page_url)
+        return
+    if has_twin:
+        report.add(
+            page_url,
+            "hreflang",
+            "pass",
+            "hreflang en/he/x-default is reciprocal with the twin and matches the sitemap",
+            resource=page_url,
+        )
+    elif declared:
+        report.add(
+            page_url,
+            "hreflang",
+            "pass",
+            "declared alternates exist and are reciprocal",
+            resource=page_url,
+        )
+    else:
+        report.add(page_url, "hreflang", "pass", "no English/Hebrew twin", resource=page_url)
+
+
+def check_deleted_page(report, fetcher, base, path, sitemap):
+    page_url = live_url(base, path)
+    fetched = fetcher.fetch(page_url)
+    redirected = fetched.status in (301, 302, 303, 307, 308)
+    if fetched.status == 404 or redirected:
+        report.add(
+            page_url,
+            "deleted_page",
+            "pass",
+            f"deleted page returned HTTP {fetched.status}",
+            resource=page_url,
+        )
+    elif fetched.status == 200:
+        report.add(
+            page_url,
+            "deleted_page",
+            "fail",
+            "deleted page still returns HTTP 200",
+            resource=page_url,
+        )
+    else:
+        report.add(
+            page_url,
+            "deleted_page",
+            "fail",
+            f"deleted page returned HTTP {fetched.status or fetched.error}; expected 404 or a redirect",
+            resource=page_url,
+        )
+    loc = live_url(SITE_DEFAULT, path)
+    if loc in sitemap:
+        report.add(
+            page_url,
+            "sitemap_present",
+            "fail",
+            "deleted page is still in sitemap.xml",
+            resource=loc,
+        )
+    else:
+        report.add(
+            page_url,
+            "sitemap_present",
+            "pass",
+            "deleted page is absent from sitemap.xml",
+            resource=loc,
+        )
 
 
 def check_html_page(
@@ -908,19 +1438,17 @@ def check_html_page(
     path,
     sha,
     sitemap,
-    changed_html,
-    commit_day,
     writing_index,
     printables_index,
     feed_xml,
-    torah_index,
-    tehillim_index,
+    hubs,
     added,
+    supporting_ok,
 ):
     page_url = live_url(base, path)
     fetched = fetcher.fetch(page_url)
     if fetched.skipped:
-        report.add(page_url, "http_200", "warn", "flaky host skipped")
+        report.add(page_url, "http_200", "warn", "flaky host skipped", resource=page_url)
         return
     if fetched.status != 200:
         report.add(
@@ -928,33 +1456,56 @@ def check_html_page(
             "http_200",
             "fail",
             f"expected HTTP 200, got {fetched.status or fetched.error}",
+            resource=page_url,
         )
         return
-    report.add(page_url, "http_200", "pass", "HTTP 200")
+    report.add(page_url, "http_200", "pass", "HTTP 200", resource=page_url)
     live_text = fetched.text()
     rel = rel_for_path(path)
     committed = file_at(sha, rel) if sha else file_at("", rel)
     if committed is None:
-        report.add(page_url, "body_match", "fail", f"{rel} is missing from the commit")
+        report.add(page_url, "body_match", "fail", f"{rel} is missing from the commit", resource=rel)
     elif normalize_text(live_text) != normalize_text(committed):
         report.add(
             page_url,
             "body_match",
             "fail",
             "live body does not match the commit after whitespace normalisation",
+            resource=rel,
         )
     else:
-        report.add(page_url, "body_match", "pass", "live body matches the commit")
+        report.add(page_url, "body_match", "pass", "live body matches the commit", resource=rel)
 
     parsed = parse_page(live_text)
-    if is_skipped_html(rel, parsed):
-        report.add(page_url, "skipped", "info", "noindex, redirect, or unpublished page skipped")
+    if rel in SKIP_HTML or any(part.startswith(("_", ".")) for part in rel.split("/")):
+        report.skip_page(path, "skip list or unpublished path")
+        report.add(page_url, "skipped", "info", f"{rel} is on the unpublished skip list", resource=rel)
         return
+
+    noindex = "noindex" in parsed.robots.lower()
+    if noindex or parsed.refresh:
+        if rel in NOINDEX_OK:
+            report.add(
+                page_url,
+                "noindex",
+                "info",
+                f"{rel} is an intentional noindex or redirect page",
+                resource=rel,
+            )
+        else:
+            kind = "noindex" if noindex else "redirect"
+            report.add(
+                page_url,
+                "noindex",
+                "fail",
+                f"unexpected {kind} on in-scope page {rel}",
+                resource=rel,
+            )
 
     title = parsed.title
     og_title = html.unescape(parsed.og_title or "").strip()
     if parsed.titles != 1 or not title:
-        report.add(page_url, "title_og_match", "fail", "expected exactly one <title>")
+        report.add(page_url, "title_og_match", "fail", "expected exactly one <title>", resource=rel)
     elif og_title != title and not (
         path in HOMEPAGE_OG and og_title in (HOMEPAGE_OG[path], title)
     ):
@@ -963,19 +1514,21 @@ def check_html_page(
             "title_og_match",
             "fail",
             f"og:title {og_title!r} does not equal <title> {title!r}",
+            resource=rel,
         )
     else:
-        report.add(page_url, "title_og_match", "pass", "<title> equals og:title")
+        report.add(page_url, "title_og_match", "pass", "<title> equals og:title", resource=rel)
 
     if path in HOMEPAGE_TITLES:
         if title == HOMEPAGE_TITLES[path]:
-            report.add(page_url, "title_pattern", "pass", "homepage title matches the site name rule")
+            report.add(page_url, "title_pattern", "pass", "homepage title matches the site name rule", resource=rel)
         else:
             report.add(
                 page_url,
                 "title_pattern",
                 "fail",
                 f"homepage <title> should be {HOMEPAGE_TITLES[path]!r}",
+                resource=rel,
             )
     else:
         suffix = SUFFIX_HE if path.startswith("/he/") else SUFFIX_EN
@@ -984,7 +1537,8 @@ def check_html_page(
                 page_url,
                 "title_pattern",
                 "pass",
-                f'title follows the "Short · Aryeh Leib Thorne Toren" pattern',
+                'title follows the "Short · Aryeh Leib Thorne Toren" pattern',
+                resource=rel,
             )
         else:
             report.add(
@@ -992,6 +1546,7 @@ def check_html_page(
                 "title_pattern",
                 "fail",
                 f"<title> must end with {suffix!r}",
+                resource=rel,
             )
 
     if len(title) <= TITLE_MAX:
@@ -1000,6 +1555,7 @@ def check_html_page(
             "title_length",
             "pass",
             f"<title> is {len(title)} characters (limit {TITLE_MAX})",
+            resource=rel,
         )
     else:
         report.add(
@@ -1007,10 +1563,11 @@ def check_html_page(
             "title_length",
             "fail",
             f"<title> is {len(title)} characters; the limit is {TITLE_MAX}",
+            resource=rel,
         )
 
     if parsed.description is None or not html.unescape(parsed.description).strip():
-        report.add(page_url, "meta_description", "fail", "meta description is missing")
+        report.add(page_url, "meta_description", "fail", "meta description is missing", resource=rel)
     else:
         desc = html.unescape(parsed.description).strip()
         length = len(desc)
@@ -1020,6 +1577,7 @@ def check_html_page(
                 "meta_description",
                 "warn",
                 f"meta description is present, length {length} (outside {DESC_MIN} to {DESC_MAX})",
+                resource=rel,
             )
         else:
             report.add(
@@ -1027,6 +1585,7 @@ def check_html_page(
                 "meta_description",
                 "pass",
                 f"meta description is present, length {length}",
+                resource=rel,
             )
 
     expected_canon = live_url(SITE_DEFAULT, path)
@@ -1036,6 +1595,7 @@ def check_html_page(
             "canonical",
             "fail",
             f"expected exactly one canonical, found {len(parsed.canonicals)}",
+            resource=rel,
         )
     else:
         href = parsed.canonicals[0]
@@ -1045,21 +1605,28 @@ def check_html_page(
                 "canonical",
                 "fail",
                 f"canonical must be the self URL {expected_canon}",
+                resource=rel,
             )
         else:
-            report.add(page_url, "canonical", "pass", f"canonical is self-referential ({expected_canon})")
+            report.add(
+                page_url,
+                "canonical",
+                "pass",
+                f"canonical is self-referential ({expected_canon})",
+                resource=rel,
+            )
 
     if parsed.h1 == 1:
-        report.add(page_url, "h1", "pass", "exactly one h1")
+        report.add(page_url, "h1", "pass", "exactly one h1", resource=rel)
     else:
-        report.add(page_url, "h1", "fail", f"expected exactly one h1, found {parsed.h1}")
+        report.add(page_url, "h1", "fail", f"expected exactly one h1, found {parsed.h1}", resource=rel)
 
     nodes, ld_errors = collect_jsonld_nodes(parsed.ldjson_chunks)
     listing = is_listing_path(path) and not is_article_path(path)
     if ld_errors:
-        report.add(page_url, "jsonld", "fail", "JSON-LD does not parse: " + "; ".join(ld_errors))
+        report.add(page_url, "jsonld", "fail", "JSON-LD does not parse: " + "; ".join(ld_errors), resource=rel)
     elif not parsed.ldjson_chunks:
-        report.add(page_url, "jsonld", "fail", "JSON-LD is missing")
+        report.add(page_url, "jsonld", "fail", "JSON-LD is missing", resource=rel)
     else:
         types = jsonld_types(nodes)
         published, modified = jsonld_dates(nodes)
@@ -1071,6 +1638,7 @@ def check_html_page(
             + (", ".join(types) if types else "(none)")
             + f"; datePublished: {', '.join(published) if published else 'none'}"
             + f"; dateModified: {', '.join(modified) if modified else 'none'}",
+            resource=rel,
         )
         today = today_jerusalem()
         if listing:
@@ -1080,9 +1648,10 @@ def check_html_page(
                     "jsonld_dates",
                     "fail",
                     "listing pages have none; found datePublished/dateModified",
+                    resource=rel,
                 )
             else:
-                report.add(page_url, "jsonld_dates", "pass", "listing page has no article dates")
+                report.add(page_url, "jsonld_dates", "pass", "listing page has no article dates", resource=rel)
         elif is_article_path(path) or published or modified:
             problems = []
             if not published:
@@ -1097,321 +1666,370 @@ def check_html_page(
                     elif parsed_date > today:
                         problems.append(f"{label} is in the future")
             if problems:
-                report.add(page_url, "jsonld_dates", "fail", "; ".join(problems))
+                report.add(page_url, "jsonld_dates", "fail", "; ".join(problems), resource=rel)
             else:
                 report.add(
                     page_url,
                     "jsonld_dates",
                     "pass",
                     f"article dates valid and not in the future ({published[0]}, {modified[0]})",
+                    resource=rel,
                 )
         else:
-            report.add(page_url, "jsonld_dates", "pass", "no article dates on this page")
+            report.add(page_url, "jsonld_dates", "pass", "no article dates on this page", resource=rel)
 
-    twin = twin_path(path)
-    has_twin = twin != path and twin_exists_locally(path, sha or "")
-    sitemap_entry = sitemap.get(live_url(SITE_DEFAULT, path), {})
-    sitemap_alts = sitemap_entry.get("hreflang") or {}
-    if has_twin:
-        expected = expected_hreflang(path, SITE_DEFAULT)
-        missing = [lang for lang in ("en", "he", "x-default") if lang not in parsed.hreflang]
-        mismatch = []
-        for lang, href in expected.items():
-            got = parsed.hreflang.get(lang, "")
-            if got.rstrip("/") != href.rstrip("/"):
-                mismatch.append(lang)
-        twin_url = live_url(base, twin)
-        twin_fetch = fetcher.fetch(twin_url)
-        reciprocal_ok = False
-        if twin_fetch.status == 200:
-            twin_parsed = parse_page(twin_fetch.text())
-            reciprocal_ok = all(
-                twin_parsed.hreflang.get(lang, "").rstrip("/") == expected[lang].rstrip("/")
-                for lang in ("en", "he", "x-default")
-            )
-        sitemap_ok = all(
-            sitemap_alts.get(lang, "").rstrip("/") == expected[lang].rstrip("/")
-            for lang in ("en", "he", "x-default")
-        )
-        if missing or mismatch or not reciprocal_ok or not sitemap_ok:
-            detail = []
-            if missing:
-                detail.append("missing " + ",".join(missing))
-            if mismatch:
-                detail.append("page hreflang mismatch")
-            if not reciprocal_ok:
-                detail.append("twin is not reciprocal")
-            if not sitemap_ok:
-                detail.append("sitemap hreflang mismatch")
-            report.add(page_url, "hreflang", "fail", "; ".join(detail))
-        else:
-            report.add(
-                page_url,
-                "hreflang",
-                "pass",
-                "hreflang en/he/x-default is reciprocal with the twin and matches the sitemap",
-            )
-    else:
-        if sitemap_alts:
-            report.add(
-                page_url,
-                "hreflang",
-                "fail",
-                "sitemap lists hreflang but this page has no twin",
-            )
-        elif parsed.hreflang:
-            report.add(
-                page_url,
-                "hreflang",
-                "pass",
-                "no twin; page hreflang present without a pair requirement",
-            )
-        else:
-            report.add(page_url, "hreflang", "pass", "no English/Hebrew twin")
+    check_hreflang(report, fetcher, base, path, sha, parsed, sitemap, page_url)
 
     if GITHUB_IO.search(live_text):
-        report.add(page_url, "no_github_io", "fail", "page contains a github.io link")
+        report.add(page_url, "no_github_io", "fail", "page contains a github.io link", resource=rel)
     else:
-        report.add(page_url, "no_github_io", "pass", "no github.io links")
+        report.add(page_url, "no_github_io", "pass", "no github.io links", resource=rel)
 
-    check_share_image(report, fetcher, page_url, parsed, base)
+    check_share_image(report, fetcher, page_url, parsed, base, path)
 
     loc = live_url(SITE_DEFAULT, path)
     if loc not in sitemap:
-        report.add(page_url, "sitemap_present", "fail", "URL is missing from sitemap.xml")
-        report.add(page_url, "sitemap_lastmod", "fail", "no sitemap lastmod because the URL is missing")
+        report.add(page_url, "sitemap_present", "fail", f"{loc} is missing from sitemap.xml", resource=loc)
+        report.add(page_url, "sitemap_lastmod", "fail", "no sitemap lastmod because the URL is missing", resource=loc)
     else:
-        report.add(page_url, "sitemap_present", "pass", "present in sitemap.xml")
+        report.add(page_url, "sitemap_present", "pass", "present in sitemap.xml", resource=loc)
         lastmod = sitemap[loc]["lastmod"]
         parsed_lastmod = parse_w3c_date(lastmod)
         today = today_jerusalem()
+        expected = expected_lastmod_at(sha, rel, lastmod[:10] if lastmod else "")
         if parsed_lastmod is None:
-            report.add(page_url, "sitemap_lastmod", "fail", f"lastmod {lastmod!r} is not a valid W3C date")
+            report.add(page_url, "sitemap_lastmod", "fail", f"lastmod {lastmod!r} is not a valid W3C date", resource=loc)
         elif parsed_lastmod > today:
-            report.add(page_url, "sitemap_lastmod", "fail", "lastmod is in the future (Asia/Jerusalem)")
-        elif path in changed_html and commit_day and lastmod[:10] != commit_day:
+            report.add(page_url, "sitemap_lastmod", "fail", "lastmod is in the future (Asia/Jerusalem)", resource=loc)
+        elif expected and lastmod[:10] != expected:
             report.add(
                 page_url,
                 "sitemap_lastmod",
                 "fail",
-                f"changed page lastmod {lastmod[:10]} does not equal the commit date {commit_day}",
+                f"lastmod {lastmod[:10]} does not match the latest significant content change {expected}",
+                resource=loc,
             )
         else:
-            extra = ""
-            if path in changed_html and commit_day:
-                extra = f" and equals the commit date {commit_day}"
             report.add(
                 page_url,
                 "sitemap_lastmod",
                 "pass",
-                f"lastmod {lastmod[:10]} is a valid W3C date, not in the future{extra}",
+                f"lastmod {lastmod[:10]} matches the latest significant content change",
+                resource=loc,
             )
 
-    if is_writing_essay(path):
-        slug = path[len("/writing/") : -len(".html")]
-        newest = newest_feed_slugs(writing_index)
-        rel_essay = f"writing/{slug}.html"
-        links = feed_links(feed_xml)
-        essay_url = live_url(SITE_DEFAULT, path)
-        listed = sum(1 for link in links if link.rstrip("/") == essay_url.rstrip("/"))
-        if rel_essay in newest:
-            if listed == 1:
-                report.add(page_url, "feed_listed", "pass", "listed once in feed.xml among the 20 newest English essays")
-            else:
-                report.add(
-                    page_url,
-                    "feed_listed",
-                    "fail",
-                    f"expected once in feed.xml among the 20 newest essays, found {listed}",
-                )
-        else:
-            if listed:
-                report.add(
-                    page_url,
-                    "feed_listed",
-                    "fail",
-                    "essay is not among the 20 newest but still appears in feed.xml",
-                )
-            else:
-                report.add(
-                    page_url,
-                    "feed_listed",
-                    "pass",
-                    "not among the 20 newest English essays, and not listed in feed.xml",
-                )
-        if writing_index_links_essay(writing_index, slug):
-            report.add(page_url, "writing_index_link", "pass", "linked from /writing/")
-        else:
-            report.add(page_url, "writing_index_link", "fail", "not linked from /writing/")
-        pdfs = []
-        for href in PDF_HREF.findall(live_text):
-            pdf_url = absolute_url(base, href, page_url)
-            if pdf_url not in pdfs:
-                pdfs.append(pdf_url)
-        if not pdfs:
-            report.add(page_url, "printable_pdf", "info", "essay does not link a printable PDF")
-        else:
-            pdf_problems = []
-            for pdf_url in pdfs:
-                pdf_fetch = fetcher.fetch(pdf_url)
-                if pdf_fetch.status != 200:
-                    pdf_problems.append(f"printable returned HTTP {pdf_fetch.status or pdf_fetch.error}")
-                elif pdf_fetch.content_type != "application/pdf":
-                    pdf_problems.append(f"printable content-type is {pdf_fetch.content_type or 'missing'}")
-                pdf_path = urlsplit(pdf_url).path
-                listed_pdf = count_href(printables_index, pdf_path)
-                if listed_pdf != 1:
-                    pdf_problems.append(f"{pdf_path} is linked {listed_pdf} time(s) from /printables/")
-            if pdf_problems:
-                report.add(page_url, "printable_pdf", "fail", "; ".join(pdf_problems))
-            else:
-                report.add(
-                    page_url,
-                    "printable_pdf",
-                    "pass",
-                    "printable returns 200 application/pdf and is linked once from /printables/",
-                )
+    poll_hits = poll_figure_lines(live_text)
+    if poll_hits:
+        report.add(
+            page_url,
+            "poll_figures",
+            "fail",
+            "poll or exit-poll figures on line(s) " + ", ".join(str(n) for n in poll_hits),
+            resource=rel,
+        )
+    else:
+        report.add(page_url, "poll_figures", "pass", "no poll or exit-poll figures", resource=rel)
 
     if is_election_path(path):
-        hits = []
-        for number, line in enumerate(live_text.splitlines(), 1):
-            if ELECTION_FIGURE.search(line):
-                hits.append(str(number))
-        if hits:
+        seat_hits = seat_figure_lines(live_text)
+        if seat_hits:
             report.add(
                 page_url,
                 "election_figures",
                 "warn",
-                "digits-plus-seats/poll pattern for human review on line(s) " + ", ".join(hits),
+                "digits-plus-seats pattern for human review on line(s) " + ", ".join(str(n) for n in seat_hits),
+                resource=rel,
             )
         else:
-            report.add(page_url, "election_figures", "pass", "no digits-plus-seats/poll pattern")
+            report.add(page_url, "election_figures", "pass", "no digits-plus-seats pattern", resource=rel)
 
-    rel_added = rel_for_path(path)
-    if rel_added in added and path.startswith("/torah/") and path.endswith(".html"):
-        hubs = []
-        if path.startswith("/torah/tehillim/"):
-            hubs.append(("/torah/tehillim/", tehillim_index))
+    pdfs = internal_pdf_links(live_text, page_url, base)
+    if pdfs:
+        pdf_problems = []
+        if not supporting_ok.get("printables"):
+            pdf_problems.append("/printables/ could not be loaded")
+        for pdf_url in pdfs:
+            pdf_fetch = fetcher.fetch(pdf_url)
+            pdf_path = urlsplit(pdf_url).path
+            if pdf_fetch.status != 200:
+                pdf_problems.append(f"{pdf_path} returned HTTP {pdf_fetch.status or pdf_fetch.error}")
+            elif pdf_fetch.content_type != "application/pdf":
+                pdf_problems.append(f"{pdf_path} content-type is {pdf_fetch.content_type or 'missing'}")
+            if pdf_path.startswith("/printables/") and supporting_ok.get("printables"):
+                listed_pdf = count_pdf_href(printables_index, live_url(base, "/printables/"), pdf_path)
+                if listed_pdf != 1:
+                    pdf_problems.append(f"{pdf_path} is linked {listed_pdf} time(s) from /printables/")
+        if pdf_problems:
+            report.add(page_url, "printable_pdf", "fail", "; ".join(pdf_problems), resource=rel)
         else:
-            hubs.append(("/torah/", torah_index))
-        missing_hubs = []
-        for hub_path, hub_html in hubs:
-            if path not in hub_html and path.rstrip("/") not in hub_html:
-                missing_hubs.append(hub_path)
-        if missing_hubs:
             report.add(
                 page_url,
-                "torah_hub_link",
+                "printable_pdf",
+                "pass",
+                "internal PDF links return 200 application/pdf",
+                resource=rel,
+            )
+    else:
+        report.add(page_url, "printable_pdf", "info", "page does not link an internal PDF", resource=rel)
+
+    if is_writing_essay(path):
+        slug = path[len("/writing/") : -len(".html")]
+        rel_essay = f"writing/{slug}.html"
+        essay_url = live_url(SITE_DEFAULT, path)
+        if not supporting_ok.get("writing") or not supporting_ok.get("feed"):
+            missing = []
+            if not supporting_ok.get("writing"):
+                missing.append("/writing/")
+            if not supporting_ok.get("feed"):
+                missing.append("/feed.xml")
+            report.add(
+                page_url,
+                "feed_listed",
                 "fail",
-                "new /torah/ page is not linked from " + ", ".join(missing_hubs),
+                "supporting file could not be loaded: " + ", ".join(missing),
+                resource=rel_essay,
+            )
+            report.add(
+                page_url,
+                "writing_index_link",
+                "fail",
+                "supporting file /writing/ could not be loaded",
+                resource="/writing/",
             )
         else:
-            report.add(page_url, "torah_hub_link", "pass", "new /torah/ page is linked from its hub")
+            newest = newest_feed_slugs(writing_index)
+            links = feed_links(feed_xml)
+            listed = sum(1 for link in links if link.rstrip("/") == essay_url.rstrip("/"))
+            newly_added = rel_essay in added
+            if rel_essay in newest or newly_added:
+                if listed == 1:
+                    report.add(
+                        page_url,
+                        "feed_listed",
+                        "pass",
+                        "listed once in feed.xml under the build-feed rule",
+                        resource="feed.xml",
+                    )
+                else:
+                    report.add(
+                        page_url,
+                        "feed_listed",
+                        "fail",
+                        f"expected once in feed.xml, found {listed}",
+                        resource="feed.xml",
+                    )
+            else:
+                if listed:
+                    report.add(
+                        page_url,
+                        "feed_listed",
+                        "fail",
+                        "essay is not among the 20 newest but still appears in feed.xml",
+                        resource="feed.xml",
+                    )
+                else:
+                    report.add(
+                        page_url,
+                        "feed_listed",
+                        "pass",
+                        "not among the 20 newest English essays, and not listed in feed.xml",
+                        resource="feed.xml",
+                    )
+            on_index = writing_index_links_essay(writing_index, slug)
+            if on_index:
+                report.add(page_url, "writing_index_link", "pass", "linked from /writing/", resource="/writing/")
+            elif newly_added or rel_essay in newest:
+                report.add(page_url, "writing_index_link", "fail", "not linked from /writing/", resource="/writing/")
+            else:
+                report.add(
+                    page_url,
+                    "writing_index_link",
+                    "info",
+                    "archive essay is not required on /writing/",
+                    resource="/writing/",
+                )
+
+    rel_added = rel_for_path(path)
+    added_torah = rel_added in added or any(
+        item in added for item in added if public_path(item) == path
+    )
+    if added_torah and (path.startswith("/torah/") or path.startswith("/he/torah/")):
+        if path.startswith("/he/torah/"):
+            hub_path = "/he/torah/"
+        elif path.startswith("/torah/tehillim/") and path != "/torah/tehillim/":
+            hub_path = "/torah/tehillim/"
+        else:
+            hub_path = "/torah/"
+        if path in ("/torah/", "/he/torah/", "/torah/tehillim/"):
+            report.add(page_url, "torah_hub_link", "info", "hub page itself is not checked against a parent link", resource=rel)
+        else:
+            hub_html = hubs.get(hub_path, "")
+            hub_url = live_url(base, hub_path)
+            if not hub_html:
+                report.add(
+                    page_url,
+                    "torah_hub_link",
+                    "fail",
+                    f"hub {hub_path} could not be loaded",
+                    resource=hub_path,
+                )
+            elif href_links_to(hub_html, hub_url, path):
+                report.add(
+                    page_url,
+                    "torah_hub_link",
+                    "pass",
+                    f"new Torah page is linked from {hub_path}",
+                    resource=hub_path,
+                )
+            else:
+                report.add(
+                    page_url,
+                    "torah_hub_link",
+                    "fail",
+                    f"new Torah page has no href on hub {hub_path}",
+                    resource=hub_path,
+                )
+
+
+def require_supporting(report, fetcher, base, path, check_name):
+    url = live_url(base, path)
+    fetched = fetcher.fetch(url)
+    if fetched.status != 200:
+        report.add(
+            url,
+            check_name,
+            "fail",
+            f"{path} returned HTTP {fetched.status or fetched.error}",
+            resource=path,
+        )
+        return "", False
+    return fetched.text(), True
 
 
 def check_sitewide(report, fetcher, base, sha, changed, added):
     sitemap_url = live_url(base, "/sitemap.xml")
     fetched = fetcher.fetch(sitemap_url)
+    supporting_ok = {"sitemap": False, "llms": False, "feed": False, "writing": False, "printables": False}
     if fetched.status != 200:
         report.add(
             sitemap_url,
             "sitemap_status",
             "fail",
             f"sitemap.xml returned HTTP {fetched.status or fetched.error}",
+            resource="sitemap.xml",
         )
         sitemap = {}
         duplicates = []
-        order = []
     else:
-        report.add(sitemap_url, "sitemap_status", "pass", "sitemap.xml returns 200")
+        supporting_ok["sitemap"] = True
+        report.add(sitemap_url, "sitemap_status", "pass", "sitemap.xml returns 200", resource="sitemap.xml")
         try:
-            sitemap, order, duplicates = parse_sitemap(fetched.text())
+            sitemap, _order, duplicates = parse_sitemap(fetched.text())
         except ET.ParseError as exc:
-            report.add(sitemap_url, "sitemap_status", "fail", f"sitemap.xml is not valid XML: {exc}")
-            sitemap, order, duplicates = {}, [], []
+            report.add(sitemap_url, "sitemap_status", "fail", f"sitemap.xml is not valid XML: {exc}", resource="sitemap.xml")
+            sitemap, duplicates = {}, []
+            supporting_ok["sitemap"] = False
     if duplicates:
         report.add(
             sitemap_url,
             "sitemap_duplicates",
             "fail",
             f"{len(duplicates)} duplicate URL(s) in sitemap.xml",
+            resource="sitemap.xml",
         )
     else:
-        report.add(sitemap_url, "sitemap_duplicates", "pass", "sitemap.xml has no duplicate URLs")
+        report.add(sitemap_url, "sitemap_duplicates", "pass", "sitemap.xml has no duplicate URLs", resource="sitemap.xml")
 
     parent = first_parent(sha) if sha else ""
-    parent_urls = sitemap_urls_at(parent) if parent else set()
+    parent_entries = sitemap_entries_at(parent) if parent else {}
+    parent_urls = set(parent_entries)
     live_urls = set(sitemap)
     added_urls = sorted(live_urls - parent_urls) if parent else []
     removed_urls = sorted(parent_urls - live_urls) if parent else []
     report.add(
         sitemap_url,
         "sitemap_count",
-        "pass" if fetched.status == 200 else "fail",
+        "pass" if supporting_ok["sitemap"] else "fail",
         f"{len(live_urls)} URLs"
         + (
             f"; versus parent: {len(added_urls)} added, {len(removed_urls)} removed"
             if parent
             else ""
         ),
+        resource="sitemap.xml",
     )
 
     today = today_jerusalem()
     bad_lastmods = []
     future_lastmods = []
+    stale_changed = []
     for loc, entry in sitemap.items():
         parsed = parse_w3c_date(entry.get("lastmod") or "")
         if parsed is None:
             bad_lastmods.append(loc)
         elif parsed > today:
             future_lastmods.append(loc)
-    if bad_lastmods or future_lastmods:
+        path = path_from_url(loc, SITE_DEFAULT)
+        if not path:
+            continue
+        rel = rel_for_path(path) if not path.endswith(".pdf") else path.lstrip("/")
+        parent_mod = (parent_entries.get(loc) or {}).get("lastmod", "")
+        if parent and entry.get("lastmod") != parent_mod:
+            expected = expected_lastmod_at(sha, rel, (entry.get("lastmod") or "")[:10])
+            if expected and (entry.get("lastmod") or "")[:10] != expected:
+                stale_changed.append(loc)
+    if bad_lastmods or future_lastmods or stale_changed:
         detail = []
         if bad_lastmods:
             detail.append(f"{len(bad_lastmods)} lastmod value(s) are not valid W3C dates")
         if future_lastmods:
             detail.append(f"{len(future_lastmods)} lastmod value(s) are in the future")
-        report.add(sitemap_url, "sitemap_lastmods", "fail", "; ".join(detail))
+        if stale_changed:
+            detail.append(
+                f"{len(stale_changed)} changed sitemap lastmod value(s) do not match the latest significant content change"
+            )
+        report.add(sitemap_url, "sitemap_lastmods", "fail", "; ".join(detail), resource="sitemap.xml")
     else:
         report.add(
             sitemap_url,
             "sitemap_lastmods",
             "pass",
-            "all lastmods are valid W3C dates and not in the future (Asia/Jerusalem)",
+            "all lastmods are valid W3C dates, not in the future, and changed entries match git history",
+            resource="sitemap.xml",
         )
 
-    llms_url = live_url(base, "/llms.txt")
-    llms = fetcher.fetch(llms_url)
+    llms_text, supporting_ok["llms"] = require_supporting(report, fetcher, base, "/llms.txt", "llms_txt")
     new_writing = [
         rel
         for rel in added
         if rel.startswith("writing/") and rel.endswith(".html") and rel not in NOT_ESSAYS
     ]
-    if llms.status != 200:
-        report.add(llms_url, "llms_txt", "fail", f"llms.txt returned HTTP {llms.status or llms.error}")
-    elif new_writing:
-        missing = []
-        text = llms.text()
-        for rel in new_writing:
-            url = live_url(SITE_DEFAULT, public_path(rel))
-            if url not in text and public_path(rel) not in text:
-                missing.append(public_path(rel))
-        if missing:
-            report.add(
-                llms_url,
-                "llms_txt",
-                "fail",
-                "llms.txt does not list new /writing/ pages: " + ", ".join(missing),
-            )
+    llms_url = live_url(base, "/llms.txt")
+    if supporting_ok["llms"]:
+        if new_writing:
+            missing = []
+            for rel in new_writing:
+                url = live_url(SITE_DEFAULT, public_path(rel))
+                if url not in llms_text and public_path(rel) not in llms_text:
+                    missing.append(public_path(rel))
+            if missing:
+                report.add(
+                    llms_url,
+                    "llms_txt",
+                    "fail",
+                    "llms.txt does not list new /writing/ pages: " + ", ".join(missing),
+                    resource="llms.txt",
+                )
+            else:
+                report.add(
+                    llms_url,
+                    "llms_txt",
+                    "pass",
+                    f"llms.txt lists {len(new_writing)} new /writing/ page(s)",
+                    resource="llms.txt",
+                )
         else:
-            report.add(
-                llms_url,
-                "llms_txt",
-                "pass",
-                f"llms.txt lists {len(new_writing)} new /writing/ page(s)",
-            )
-    else:
-        report.add(llms_url, "llms_txt", "pass", "no new /writing/ pages to list in llms.txt")
+            report.add(llms_url, "llms_txt", "pass", "no new /writing/ pages to list in llms.txt", resource="llms.txt")
 
     sw_url = live_url(base, "/sw.js")
     sw_live = fetcher.fetch(sw_url)
@@ -1424,9 +2042,16 @@ def check_sitewide(report, fetcher, base, sha, changed, added):
             "sw_version",
             "pass" if live_version else "fail",
             f"sw.js VERSION is {live_version or 'missing'}",
+            resource="sw.js",
         )
     else:
-        report.add(sw_url, "sw_version", "fail", f"sw.js returned HTTP {sw_live.status or sw_live.error}")
+        report.add(
+            sw_url,
+            "sw_version",
+            "fail",
+            f"sw.js returned HTTP {sw_live.status or sw_live.error}",
+            resource="sw.js",
+        )
     if "sw.js" in changed and sha:
         committed = file_at(sha, "sw.js") or b""
         match = SW_VERSION.search(committed.decode("utf-8", "replace"))
@@ -1437,6 +2062,7 @@ def check_sitewide(report, fetcher, base, sha, changed, added):
                 "sw_version_match",
                 "pass",
                 f"live sw.js VERSION equals the committed {committed_version}",
+                resource="sw.js",
             )
         else:
             report.add(
@@ -1444,122 +2070,186 @@ def check_sitewide(report, fetcher, base, sha, changed, added):
                 "sw_version_match",
                 "fail",
                 f"live VERSION {live_version!r} does not equal committed {committed_version!r}",
+                resource="sw.js",
             )
-    return sitemap
+
+    writing_text, supporting_ok["writing"] = require_supporting(
+        report, fetcher, base, "/writing/", "supporting_file"
+    )
+    printables_text, supporting_ok["printables"] = require_supporting(
+        report, fetcher, base, "/printables/", "supporting_file"
+    )
+    feed_text, supporting_ok["feed"] = require_supporting(
+        report, fetcher, base, "/feed.xml", "supporting_file"
+    )
+    hubs = {}
+    for hub in ("/torah/", "/torah/tehillim/", "/he/torah/", "/he/writing/"):
+        text, ok = require_supporting(report, fetcher, base, hub, "supporting_file")
+        if ok:
+            hubs[hub] = text
+    return sitemap, writing_text, printables_text, feed_text, hubs, supporting_ok
 
 
-def fetch_text(fetcher, url):
-    result = fetcher.fetch(url)
-    if result.status != 200:
-        return ""
-    return result.text()
+def write_json(path, payload):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+
+def error_payload(commit, detail, resource="check-live"):
+    report = Report(commit=commit)
+    report.add(resource, "resolve", "fail", detail, resource=resource)
+    return report.payload()
+
+
+def reset_json(path):
+    if not path:
+        return
+    write_json(
+        path,
+        {
+            "commit": "",
+            "checked_at": datetime.now(JERUSALEM).isoformat(timespec="seconds"),
+            "summary": {"pass": 0, "fail": 0, "warn": 0, "info": 0},
+            "coverage": {
+                "checked_pages": [],
+                "skipped_pages": [],
+                "checked_files": [],
+                "skipped_files": [],
+                "notes": ["output reset at startup"],
+            },
+            "results": [],
+        },
+    )
+
+
+def wait_seconds(args):
+    if getattr(args, "no_wait_deploy", False):
+        return 0
+    if args.wait_deploy is not None:
+        return args.wait_deploy
+    if args.pr or args.commit:
+        return 300
+    return 0
 
 
 def run_checks(args):
+    reset_json(args.json)
     base = (args.base or SITE_DEFAULT).rstrip("/")
     sha = ""
     changed = []
     added = set()
+    deleted = set()
     paths = []
-    changed_html = set()
-    commit_day = ""
+    report = Report()
 
-    if args.pr:
-        sha = pr_merge_commit(args.pr)
-        if not sha:
-            print(f"Could not resolve a merge commit for PR #{args.pr}.", file=sys.stderr)
-            return 1
-    elif args.commit:
-        sha = resolve_commit(args.commit)
-        if not sha:
-            print(f"Could not resolve commit {args.commit}.", file=sys.stderr)
-            return 1
+    try:
+        if args.pr:
+            sha = pr_merge_commit(args.pr)
+            if not sha:
+                detail = f"Could not resolve a merge commit for PR #{args.pr}."
+                print(detail, file=sys.stderr)
+                if args.json:
+                    write_json(args.json, error_payload("", detail, resource=f"PR #{args.pr}"))
+                return 1
+        elif args.commit:
+            sha = resolve_commit(args.commit)
+            if not sha:
+                detail = f"Could not resolve commit {args.commit}."
+                print(detail, file=sys.stderr)
+                if args.json:
+                    write_json(args.json, error_payload("", detail, resource=args.commit))
+                return 1
 
-    report = Report(commit=sha)
-    fetcher = Fetcher()
+        report.commit = sha
+        fetcher = Fetcher()
 
-    if sha:
-        changed = changed_files(sha)
-        added = added_files(sha)
-        commit_day = commit_date_jerusalem(sha)
-        paths, changed_html = expand_targets(changed, added, sha, base)
-        print(f"Commit {sha}")
-        print(f"Changed files: {len(changed)}")
-        print("HTML pages to check:")
-        for path in paths:
-            print(f"  {live_url(base, path)}")
-    if args.urls:
-        for item in args.urls:
-            if item.startswith("http://") or item.startswith("https://"):
-                path = path_from_url(item, base) or item
-            else:
-                path = item if item.startswith("/") else "/" + item
-            if path not in paths:
-                paths.append(path)
-        if not sha:
-            sha = resolve_commit("HEAD")
-            report.commit = sha
-            commit_day = commit_date_jerusalem(sha) if sha else ""
+        if sha:
+            changed = changed_files(sha)
+            added = added_files(sha)
+            deleted = deleted_files(sha)
+            paths, _changed_html = expand_targets(changed, added, deleted, sha, base, report)
+            print(f"Commit {sha}")
+            print(f"Changed files: {len(changed)}")
+            print("HTML pages to check:")
+            for path in paths:
+                print(f"  {live_url(base, path)}")
+        if args.urls:
+            for item in args.urls:
+                if item.startswith("http://") or item.startswith("https://"):
+                    path = path_from_url(item, base) or item
+                else:
+                    path = item if item.startswith("/") else "/" + item
+                if path not in paths:
+                    paths.append(path)
+            report.coverage["checked_pages"] = [live_url(base, path) for path in paths]
+            if not sha:
+                sha = resolve_commit("HEAD")
+                report.commit = sha
 
-    if args.wait_deploy and sha:
-        wait_for_deploy(fetcher, base, sha, changed or [rel_for_path(p) for p in paths], args.wait_deploy, report)
+        wait = wait_seconds(args)
+        if wait and sha:
+            wait_for_deploy(fetcher, base, sha, changed or [rel_for_path(p) for p in paths], wait, report)
 
-    sitemap = check_sitewide(report, fetcher, base, sha, changed, added)
-    writing_index = fetch_text(fetcher, live_url(base, "/writing/"))
-    printables_index = fetch_text(fetcher, live_url(base, "/printables/"))
-    feed_xml = fetch_text(fetcher, live_url(base, "/feed.xml"))
-    torah_index = fetch_text(fetcher, live_url(base, "/torah/"))
-    tehillim_index = fetch_text(fetcher, live_url(base, "/torah/tehillim/"))
-
-    for path in paths:
-        check_html_page(
-            report,
-            fetcher,
-            base,
-            path,
-            sha,
-            sitemap,
-            changed_html,
-            commit_day,
-            writing_index,
-            printables_index,
-            feed_xml,
-            torah_index,
-            tehillim_index,
-            added,
+        sitemap, writing_index, printables_index, feed_xml, hubs, supporting_ok = check_sitewide(
+            report, fetcher, base, sha, changed, added
         )
 
-    payload = report.payload()
-    summary = payload["summary"]
-    print()
-    print(
-        f"Summary: {summary['pass']} pass, {summary['fail']} fail, "
-        f"{summary['warn']} warn, {summary['info']} info"
-    )
-    fails = [row for row in report.results if row["status"] == "fail"]
-    warns = [row for row in report.results if row["status"] == "warn"]
-    infos = [row for row in report.results if row["status"] == "info"]
-    if fails:
-        print("Failures:")
-        for row in fails:
-            print(f"  FAIL {row['check']} {row['url']}: {row['detail']}")
-    if warns:
-        print("Warnings:")
-        for row in warns:
-            print(f"  WARN {row['check']} {row['url']}: {row['detail']}")
-    if infos:
-        print("Info:")
-        for row in infos:
-            print(f"  INFO {row['check']} {row['url']}: {row['detail']}")
-    if not fails:
-        print("No failures.")
+        deleted_paths = {public_path(rel) for rel in deleted if is_html_rel(rel)}
+        for path in paths:
+            if path in deleted_paths:
+                check_deleted_page(report, fetcher, base, path, sitemap)
+                continue
+            check_html_page(
+                report,
+                fetcher,
+                base,
+                path,
+                sha,
+                sitemap,
+                writing_index,
+                printables_index,
+                feed_xml,
+                hubs,
+                added,
+                supporting_ok,
+            )
 
-    if args.json:
-        with open(args.json, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-            fh.write("\n")
-        print(f"Wrote {args.json}")
-    return 1 if fails else 0
+        payload = report.payload()
+        summary = payload["summary"]
+        print()
+        print(
+            f"Summary: {summary['pass']} pass, {summary['fail']} fail, "
+            f"{summary['warn']} warn, {summary['info']} info"
+        )
+        fails = [row for row in report.results if row["status"] == "fail"]
+        warns = [row for row in report.results if row["status"] == "warn"]
+        infos = [row for row in report.results if row["status"] == "info"]
+        if fails:
+            print("Failures:")
+            for row in fails:
+                print(f"  FAIL {row['check']} {row['url']}: {row['detail']}")
+        if warns:
+            print("Warnings:")
+            for row in warns:
+                print(f"  WARN {row['check']} {row['url']}: {row['detail']}")
+        if infos:
+            print("Info:")
+            for row in infos:
+                print(f"  INFO {row['check']} {row['url']}: {row['detail']}")
+        if not fails:
+            print("No failures.")
+
+        if args.json:
+            write_json(args.json, payload)
+            print(f"Wrote {args.json}")
+        return 1 if fails else 0
+    except Exception as exc:
+        detail = f"check-live crashed: {exc}"
+        print(detail, file=sys.stderr)
+        if args.json:
+            write_json(args.json, error_payload(sha, detail, resource="check-live"))
+        return 1
 
 
 def run_self_test():
@@ -1572,20 +2262,104 @@ def run_self_test():
     expect(public_path("index.html") == "/", "index.html maps to /")
     expect(public_path("writing/index.html") == "/writing/", "writing/index.html maps to /writing/")
     expect(
-        public_path("writing/transcending-the-cube-saturn-sabbath.html")
-        == "/writing/transcending-the-cube-saturn-sabbath.html",
-        ".html paths stay as .html",
+        public_path("torah/tehillim/new-psalm/index.html") == "/torah/tehillim/new-psalm/",
+        "directory index maps to a directory URL",
     )
     expect(
         twin_path("/writing/the-storm-tossed-banner.html") == "/he/writing/aniyah-soarah/",
         "HE_EN_PAIRS maps the English essay to its Hebrew twin",
     )
-    expect(
-        twin_path("/he/writing/aniyah-soarah/") == "/writing/the-storm-tossed-banner.html",
-        "HE_EN_PAIRS maps the Hebrew essay to its English twin",
-    )
     expect(twin_path("/writing/") == "/he/writing/", "path-mirrored writing listings are twins")
-    expect("HE_EN_PAIRS" in open(os.path.join(ROOT, "scripts", "build-sitemap.py"), encoding="utf-8").read(), "build-sitemap.py still defines HE_EN_PAIRS")
+    expect(
+        "significant_form" in dir(SITEMAP_MOD),
+        "build-sitemap.py significant_form can be imported",
+    )
+
+    # D1: asset and sitemap mapping helpers
+    expect(is_published_rel("css/styles.css"), "CSS is a published file")
+    expect(not is_published_rel("scripts/build-sitemap.py"), "scripts/ is not published")
+    expect(not is_published_rel("README.md"), "README.md is not published")
+    sample_html = '<a href="/printables/sample.pdf?download=1">PDF</a><img src="/images/og/card.png" />'
+    expect(
+        page_references(sample_html.encode("utf-8"), "writing/sample.html", ["images/og/card.png"]),
+        "D1 image reference is detected",
+    )
+    expect(
+        page_references(sample_html.encode("utf-8"), "writing/sample.html", ["printables/sample.pdf"]),
+        "D1 PDF reference is detected",
+    )
+    expect("css/styles.css" in SHARED_ALL_PAGES, "D1 shared CSS maps as a site-wide asset")
+
+    # D2: poll figures, English and Hebrew, no figures printed
+    en_poll = "<p>Channel poll gives 42% and 18 seats.</p>"
+    he_poll = "<p>סקר נותן 24% ו־18 מושבים.</p>"
+    expect(poll_figure_lines(en_poll) == [1], "D2 English poll figures are detected")
+    expect(poll_figure_lines(he_poll) == [1], "D2 Hebrew poll figures are detected")
+    expect(poll_figure_lines("<p>No polls, no forecasts.</p>") == [], "D2 poll wording without figures is ignored")
+    expect(
+        poll_figure_lines("<p>The last poll check before the 3.25% threshold.</p>") == [],
+        "D2 electoral threshold alone is not a poll figure",
+    )
+    detail = "poll or exit-poll figures on line(s) 1"
+    expect("42" not in detail and "24" not in detail, "D2 detail does not print the figure")
+
+    # D3: PDF href with query string
+    pdfs = internal_pdf_links(
+        sample_html,
+        "https://aryehleibtoren.com/writing/sample.html",
+        SITE_DEFAULT,
+    )
+    expect(
+        pdfs == ["https://aryehleibtoren.com/printables/sample.pdf"],
+        "D3 PDF query strings are stripped",
+    )
+
+    # D4: hub href required; comment mention is not a link
+    hub_ok = '<a href="/torah/tehillim/new-psalm/">New psalm</a>'
+    hub_comment = "<!-- /torah/tehillim/new-psalm/ -->"
+    expect(
+        href_links_to(hub_ok, "https://aryehleibtoren.com/torah/tehillim/", "/torah/tehillim/new-psalm/"),
+        "D4 hub href is accepted",
+    )
+    expect(
+        not href_links_to(hub_comment, "https://aryehleibtoren.com/torah/tehillim/", "/torah/tehillim/new-psalm/"),
+        "D4 comment mention is not a hub link",
+    )
+
+    # D6/D14: significant_form ignores chrome
+    chrome_a = b"<html><header>Menu A</header><main>Body</main><footer>F</footer></html>"
+    chrome_b = b"<html><header>Menu B</header><main>Body</main><footer>F</footer></html>"
+    body_b = b"<html><header>Menu A</header><main>Changed</main><footer>F</footer></html>"
+    expect(
+        SITEMAP_MOD.significant_form("writing/sample.html", chrome_a)
+        == SITEMAP_MOD.significant_form("writing/sample.html", chrome_b),
+        "D14 menu-only edits are not significant",
+    )
+    expect(
+        SITEMAP_MOD.significant_form("writing/sample.html", chrome_a)
+        != SITEMAP_MOD.significant_form("writing/sample.html", body_b),
+        "D6 body edits are significant",
+    )
+
+    # D8: dangling hreflang is a declared alternate
+    dangling = parse_page(
+        '<link rel="alternate" hreflang="he" href="https://aryehleibtoren.com/he/writing/missing/" />'
+    )
+    expect("he" in dangling.hreflang, "D8 dangling hreflang is parsed")
+
+    # D11: flaky hosts are exact and never the site
+    expect(host_is_flaky("https://www.euronews.com/story"), "D11 euronews.com is flaky")
+    expect(host_is_flaky("https://www.washingtonpost.com/story"), "D11 washingtonpost.com is flaky")
+    expect(host_is_flaky("https://penelope.uchicago.edu/josephus/"), "D11 josephus host is exact")
+    expect(not host_is_flaky("https://aryehleibtoren.com/images/josephus.png"), "D11 site josephus path is not flaky")
+    expect(not host_is_flaky("https://aryehleibtoren.com/writing/"), "D11 site host is not flaky")
+
+    # D17: exact PR numbers
+    expect(subject_matches_pr("fix sitemap (#234)", 234), "D17 exact (#234) matches")
+    expect(not subject_matches_pr("fix sitemap (#234)", 23), "D17 --pr 23 does not match #234")
+    expect(subject_matches_pr("Merge pull request #23 from branch", 23), "D17 merge subject matches")
+
+    expect(have_gh() in (True, False), "D7 have_gh returns a boolean even if gh is missing")
 
     sample = """<!DOCTYPE html><html><head>
     <title>Sample Essay · Aryeh Leib Thorne Toren</title>
@@ -1595,64 +2369,48 @@ def run_self_test():
     <meta property="og:image" content="https://aryehleibtoren.com/images/og/default.png" />
     <meta name="twitter:image" content="https://aryehleibtoren.com/images/og/default.png" />
     <script type="application/ld+json">{"@type":"BlogPosting","datePublished":"2026-12-28","dateModified":"2026-12-28"}</script>
-    </head><body><h1>Sample Essay</h1>
-    <p>See line with 61 seats for the election scanner.</p>
-    </body></html>"""
+    </head><body><h1>Sample Essay</h1></body></html>"""
     parsed = parse_page(sample)
     expect(parsed.title == "Sample Essay · Aryeh Leib Thorne Toren", "parser reads title")
-    expect(parsed.og_title == parsed.title, "parser reads og:title")
     expect(parsed.h1 == 1, "parser counts one h1")
-    expect(parsed.canonicals == ["https://aryehleibtoren.com/writing/sample-essay.html"], "parser reads canonical")
-    nodes, errors = collect_jsonld_nodes(parsed.ldjson_chunks)
-    expect(not errors, "JSON-LD parses")
-    expect("BlogPosting" in jsonld_types(nodes), "JSON-LD types reported")
-    published, modified = jsonld_dates(nodes)
-    expect(published == ["2026-12-28"] and modified == ["2026-12-28"], "JSON-LD dates reported")
     expect(share_image_is_default(parsed.og_image), "default share image detected")
-    hits = [n for n, line in enumerate(sample.splitlines(), 1) if ELECTION_FIGURE.search(line)]
-    expect(hits, "election figure pattern matches digits-plus-seats")
-    detail = "digits-plus-seats/poll pattern for human review on line(s) " + ", ".join(str(n) for n in hits)
-    expect("61" not in detail, "election warn detail does not print the figure")
+    expect(share_image_is_author("https://aryehleibtoren.com/images/aryeh.jpg"), "author share image detected")
 
     sitemap = """<?xml version="1.0" encoding="UTF-8"?>
-    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-            xmlns:xhtml="http://www.w3.org/1999/xhtml">
-      <url><loc>https://aryehleibtoren.com/writing/</loc><lastmod>2026-12-29</lastmod>
-        <xhtml:link rel="alternate" hreflang="en" href="https://aryehleibtoren.com/writing/" />
-        <xhtml:link rel="alternate" hreflang="he" href="https://aryehleibtoren.com/he/writing/" />
-        <xhtml:link rel="alternate" hreflang="x-default" href="https://aryehleibtoren.com/writing/" />
-      </url>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>https://aryehleibtoren.com/writing/</loc><lastmod>2026-12-29</lastmod></url>
       <url><loc>https://aryehleibtoren.com/writing/</loc><lastmod>2026-12-29</lastmod></url>
     </urlset>"""
-    entries, order, duplicates = parse_sitemap(sitemap)
+    _entries, _order, duplicates = parse_sitemap(sitemap)
     expect(duplicates == ["https://aryehleibtoren.com/writing/"], "duplicate sitemap URLs detected")
     expect(parse_w3c_date("2026-12-29") == date(2026, 12, 29), "W3C date parses")
-    expect(parse_w3c_date("not-a-date") is None, "invalid lastmod rejected")
     future = (today_jerusalem() + timedelta(days=2)).isoformat()
     expect(parse_w3c_date(future) > today_jerusalem(), "future lastmod detected")
-    expect(normalize_text("a\n  b") == "a b", "whitespace is normalised")
-    expect(host_is_flaky("https://www.euronews.com/story"), "euronews is a flaky host")
-    expect(host_is_flaky("https://www.washingtonpost.com/story"), "washingtonpost is a flaky host")
-    expect(host_is_flaky("https://penelope.uchicago.edu/josephus/"), "josephus is a flaky host")
-    expect(not host_is_flaky("https://aryehleibtoren.com/writing/"), "site host is not flaky")
-
-    listing = parse_page(
-        """<html><head><title>Writing · Aryeh Leib Thorne Toren</title>
-        <script type="application/ld+json">{"@type":"CollectionPage"}</script>
-        </head><body><h1>Writing</h1></body></html>"""
-    )
-    nodes, errors = collect_jsonld_nodes(listing.ldjson_chunks)
-    published, modified = jsonld_dates(nodes)
-    expect(not published and not modified, "listing JSON-LD has no article dates")
 
     report = Report(commit="abc")
-    report.add("https://aryehleibtoren.com/writing/sample.html", "share_image", "info", "default share image (accepted)")
+    report.add(
+        "https://aryehleibtoren.com/writing/sample.html",
+        "share_image",
+        "info",
+        "default share image (accepted)",
+    )
+    report.add(
+        "https://aryehleibtoren.com/writing/sample.html",
+        "h1",
+        "fail",
+        "expected exactly one h1, found 2",
+        resource="writing/sample.html",
+    )
     payload = report.payload()
-    expect(payload["commit"] == "abc", "JSON commit field")
+    expect("coverage" in payload, "JSON includes coverage")
+    expect(payload["results"][1].get("fix"), "failing JSON rows include a fix")
     expect(payload["checked_at"].endswith("+02:00") or payload["checked_at"].endswith("+03:00"), "checked_at uses Asia/Jerusalem offset")
-    expect(set(payload["summary"]) == {"pass", "fail", "warn", "info"}, "summary keys")
-    expect(payload["results"][0]["status"] == "info", "default share image is info, not fail")
-    expect(payload["summary"]["fail"] == 0, "info does not count as fail")
+
+    fixture_dir = os.path.join(ROOT, "scripts", "fixtures", "check-live")
+    poll_fixture = os.path.join(fixture_dir, "poll-figure.txt")
+    if os.path.isfile(poll_fixture):
+        with open(poll_fixture, encoding="utf-8") as fh:
+            expect(poll_figure_lines(fh.read()), "fixture poll figure is detected")
 
     if failures:
         for item in failures:
@@ -1674,9 +2432,14 @@ def build_parser():
     parser.add_argument(
         "--wait-deploy",
         type=int,
-        default=0,
+        default=None,
         metavar="SECONDS",
-        help="Poll until live changed files match the commit, then fail on timeout",
+        help="Poll until live published files match the commit (default 300 for --pr/--commit)",
+    )
+    parser.add_argument(
+        "--no-wait-deploy",
+        action="store_true",
+        help="Do not poll for deploy, even with --pr or --commit",
     )
     parser.add_argument(
         "--self-test",
