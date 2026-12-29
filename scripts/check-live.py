@@ -117,6 +117,18 @@ POLL_WORD = re.compile(
     "(?<![\u0590-\u05FF])[בהולמש]*משאל(?:ים)?(?![\u0590-\u05FF]))"
 )
 POLL_NUMBER = re.compile(r"\d")
+POLLSTER = re.compile(
+    "(?i)(?:\\bMaariv\\b|\\bChannel\\s*1[234]\\b|\\bKan\\b|\\bDirect Polls\\b|"
+    "\\bMidgam\\b|\\bPanels(?:\\s+Politics)?\\b|\\bLazar\\b|\\bSmith\\b|"
+    "\\bGeocartography\\b|"
+    "(?<![\u0590-\u05FF])[בהולמש]*(?:מעריב|מדגם|פאנלס|לזר|סמית|גיאוקרטוגרפיה)(?![\u0590-\u05FF])|"
+    "(?<![\u0590-\u05FF])[בהולמש]*(?:חדשות|ערוץ)\\s*1[234](?!\\d)|"
+    "דיירקט\\s*פולס)"
+)
+KAN_POLLSTER = re.compile(
+    r"(?:חדשות|תאגיד|ערוץ)\s*כאן|כאן\s*(?:חדשות|תאגיד|ערוץ|11)"
+)
+SEAT_CONTEXT = re.compile(r"(?i)(?:seats?|מושבים|מנדטים)")
 POLL_ALLOWLIST_PATH = os.path.join(ROOT, "scripts", "check-live-poll-allowlist.json")
 POLL_ALLOWLIST_SEEN = set()
 BLOCK_TAGS = {
@@ -781,6 +793,10 @@ class PollTextParser(HTMLParser):
                 content = ad.get("content", "").strip()
                 if content:
                     self.parts.append((self.getpos()[0], " " + content + " ", False))
+        if tag == "img":
+            alt = ad.get("alt", "").strip()
+            if alt:
+                self.parts.append((self.getpos()[0], " " + alt + " ", False))
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
             self.heading += 1
         if tag in BLOCK_TAGS:
@@ -837,47 +853,108 @@ def poll_sentence_hash(sentence):
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def poll_window_hash(parts):
+    return poll_sentence_hash(" | ".join(part for part in parts if part))
+
+
+def sentence_has_poll_wording(sentence):
+    if POLL_WORD.search(sentence) or POLLSTER.search(sentence):
+        return True
+    if re.search(r"(?<![\u0590-\u05FF])כאן(?![\u0590-\u05FF])", sentence):
+        if KAN_POLLSTER.search(sentence):
+            return True
+        if SEAT_CONTEXT.search(sentence) and POLL_NUMBER.search(sentence):
+            return True
+    return False
+
+
 def load_poll_allowlist(path=POLL_ALLOWLIST_PATH):
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
-    if isinstance(data, dict):
-        return list(data.get("entries") or [])
-    return list(data)
+    entries = list(data.get("entries") or []) if isinstance(data, dict) else list(data)
+    for entry in entries:
+        if not str(entry.get("reason") or "").strip():
+            raise ValueError(
+                "allowlist entry missing reason: "
+                + str(entry.get("url") or "unknown URL")
+            )
+    return entries
+
+
+def _neighbor_index(sentences, index, step):
+    cursor = index + step
+    while 0 <= cursor < len(sentences):
+        if not sentences[cursor][2]:
+            return cursor
+        cursor += step
+    return None
 
 
 def poll_hits(page_text):
-    sentences = poll_plain_sentences(page_text)
+    sentences = list(poll_plain_sentences(page_text))
+    for chunk in json_ld_strings(page_text):
+        sentences.append((chunk[0], chunk[1], False))
     hits = []
     for index, (line, sentence, heading) in enumerate(sentences):
-        if heading or not POLL_WORD.search(sentence):
+        if heading or not sentence_has_poll_wording(sentence):
             continue
-        nxt_line = line
-        nxt = ""
-        for later_line, later, later_heading in sentences[index + 1 :]:
-            if later_heading:
-                continue
-            nxt_line = later_line
-            nxt = later
-            break
-        if POLL_NUMBER.search(sentence) or POLL_NUMBER.search(nxt):
-            report_line = line if POLL_NUMBER.search(sentence) else nxt_line
-            hits.append(
-                {
-                    "line": report_line,
-                    "next_line": nxt_line if POLL_NUMBER.search(nxt) else line,
-                    "sentence": sentence,
-                    "hash": poll_sentence_hash(sentence),
-                }
-            )
+        prev_i = _neighbor_index(sentences, index, -1)
+        next_i = _neighbor_index(sentences, index, 1)
+        prev = sentences[prev_i][1] if prev_i is not None else ""
+        nxt = sentences[next_i][1] if next_i is not None else ""
+        if not (
+            POLL_NUMBER.search(sentence)
+            or POLL_NUMBER.search(nxt)
+            or POLL_NUMBER.search(prev)
+        ):
+            continue
+        lines = [line]
+        if prev_i is not None and POLL_NUMBER.search(prev):
+            lines.append(sentences[prev_i][0])
+        if next_i is not None and POLL_NUMBER.search(nxt):
+            lines.append(sentences[next_i][0])
+        hits.append(
+            {
+                "line": line,
+                "lines": lines,
+                "index": index,
+                "sentence": sentence,
+                "hash": poll_window_hash([prev, sentence, nxt]),
+            }
+        )
     return hits
+
+
+def json_ld_strings(page_text):
+    found = []
+    for match in re.finditer(
+        r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        page_text,
+        re.I | re.S,
+    ):
+        line = page_text[: match.start()].count("\n") + 1
+        try:
+            data = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        stack = [data]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                stack.extend(item.values())
+            elif isinstance(item, list):
+                stack.extend(item)
+            elif isinstance(item, str) and item.strip():
+                found.append((line, item.strip()))
+    return found
 
 
 def poll_figure_lines(page_text):
     hits = []
     for item in poll_hits(page_text):
-        for line in (item["line"], item.get("next_line", item["line"])):
+        for line in item.get("lines") or [item["line"]]:
             if line not in hits:
                 hits.append(line)
     return hits
@@ -2019,9 +2096,14 @@ def check_html_page(
             )
 
     found_polls = poll_hits(live_text)
+    try:
+        allow_entries = load_poll_allowlist()
+    except ValueError as exc:
+        report.add(page_url, "poll_allowlist", "fail", str(exc), resource="scripts/check-live-poll-allowlist.json")
+        allow_entries = []
     allowed = {
         (entry.get("url", "").rstrip("/"), entry.get("hash"))
-        for entry in load_poll_allowlist()
+        for entry in allow_entries
     }
     open_hits = []
     allowed_hits = []
@@ -2036,7 +2118,7 @@ def check_html_page(
     if open_hits:
         lines = []
         for item in open_hits:
-            for line in (item["line"], item.get("next_line", item["line"])):
+            for line in item.get("lines") or [item["line"]]:
                 if line not in lines:
                     lines.append(line)
         report.add(
@@ -2461,6 +2543,36 @@ def wait_seconds(args):
     return 0
 
 
+def check_poll_allowlist(args):
+    try:
+        entries = load_poll_allowlist()
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    fetcher = Fetcher()
+    base = (args.base or SITE_DEFAULT).rstrip("/")
+    stale = 0
+    for entry in entries:
+        url = entry.get("url") or ""
+        path = path_from_url(url, SITE_DEFAULT) or path_from_url(url, base)
+        live = fetcher.fetch(live_url(base, path) if path else url)
+        if live.status != 200:
+            print(f"STALE {url}: live page returned HTTP {live.status or live.error}")
+            stale += 1
+            continue
+        hashes = {item["hash"] for item in poll_hits(live.text())}
+        if entry.get("hash") not in hashes:
+            print(f"STALE {url}: allowlist entry matched nothing")
+            stale += 1
+        else:
+            print(f"OK {url}")
+    if stale:
+        print(f"{stale} stale allowlist entry(s)")
+        return 1
+    print(f"{len(entries)} allowlist entry(s) matched the live site")
+    return 0
+
+
 def run_checks(args):
     reset_json(args.json)
     base = (args.base or SITE_DEFAULT).rstrip("/")
@@ -2545,7 +2657,18 @@ def run_checks(args):
             )
 
         checked_urls = {live_url(SITE_DEFAULT, path).rstrip("/") for path in paths}
-        for entry in load_poll_allowlist():
+        try:
+            stale_entries = load_poll_allowlist()
+        except ValueError as exc:
+            report.add(
+                SITE_DEFAULT,
+                "poll_allowlist",
+                "fail",
+                str(exc),
+                resource="scripts/check-live-poll-allowlist.json",
+            )
+            stale_entries = []
+        for entry in stale_entries:
             url = (entry.get("url") or "").rstrip("/")
             digest = entry.get("hash") or ""
             if url in checked_urls and (url, digest) not in POLL_ALLOWLIST_SEEN:
@@ -2902,6 +3025,11 @@ def build_parser():
         action="store_true",
         help="Run offline self-tests; never contacts the live site",
     )
+    parser.add_argument(
+        "--check-allowlist",
+        action="store_true",
+        help="Check every active allowlist entry against the live site",
+    )
     return parser
 
 
@@ -2910,8 +3038,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.self_test:
         return run_self_test()
+    if args.check_allowlist:
+        return check_poll_allowlist(args)
     if not args.pr and not args.commit and not args.urls:
-        parser.error("pass --pr, --commit, --urls, or --self-test")
+        parser.error("pass --pr, --commit, --urls, --check-allowlist, or --self-test")
     return run_checks(args)
 
 
