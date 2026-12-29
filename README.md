@@ -56,3 +56,13 @@ python3 scripts/build-sitemap.py
 ```
 
 The generator keeps existing sitemap URLs, adds new indexable pages and newly added printables PDFs, and leaves out noindex pages, redirect stubs, `404.html`, and folders that start with `_`. An existing lastmod stays when that page or PDF has not changed since that date. The site header and menu, the footer, and the visitor-counter script are ignored, so a site-wide menu or footer edit does not refresh every date. In-page navigation, such as Keep reading links, still counts as a page change. If the file has changed since the stored date, lastmod becomes the date of that change, or today's date when the change is not committed yet. A stored date is kept when it is earlier than the file's first commit and the file has not changed since it was added.
+
+## Live checks after a merge
+
+After a merge is live, run the post-merge checks from the top folder:
+
+```
+python3 scripts/check-live.py --pr 233 --wait-deploy 300 --json /tmp/check-live.json
+```
+
+`--commit SHA` and `--urls` are also accepted. The script prints a summary and exits 1 if any check fails. The default share image `/images/og/default.png` is reported as info, not a fail. CI runs only the offline self-test (`python3 scripts/check-live.py --self-test`) and never contacts the live site.
