@@ -130,7 +130,16 @@ KAN_POLLSTER = re.compile(
 )
 SEAT_CONTEXT = re.compile(r"(?i)(?:seats?|מושבים|מנדטים)")
 POLL_ALLOWLIST_PATH = os.path.join(ROOT, "scripts", "check-live-poll-allowlist.json")
+POLL_PROPOSED_PATH = os.path.join(ROOT, "scripts", "check-live-poll-allowlist.proposed.json")
+POLL_BASELINE_PATH = os.path.join(ROOT, "scripts", "check-live-poll-baseline.json")
 POLL_ALLOWLIST_SEEN = set()
+POLL_BASELINE_SEEN = set()
+POLL_BASELINE_OVERRIDE = ""
+POLL_CANDIDATES = []
+PRAYER_CONTEXT = re.compile(
+    r"(?i)(?:תפילת?|שחרית|מנחה|ערבית|prayer|Shacharit|Minchah|davening|minyan)"
+)
+PERCENT_OR_SEATS = re.compile(r"(?i)(?:\d+(?:[.,]\d+)?\s*%|seats?|מושבים|מנדטים)")
 BLOCK_TAGS = {
     "p", "div", "section", "article", "header", "footer", "nav", "main",
     "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "br", "blockquote",
@@ -223,6 +232,7 @@ FIXES = {
     "printable_pdf": "Fix the internal PDF link so it returns 200 application/pdf and is listed once on /printables/.",
     "poll_figures": "Remove poll or exit-poll figures from the page, or hold the page for human review.",
     "poll_allowlist": "Remove the stale allowlist entry, or restore the reviewed sentence it names.",
+    "poll_baseline": "Remove the stale baseline entry, or restore the reviewed sentence it names.",
     "election_figures": "Review the seats figure on the election page.",
     "torah_hub_link": "Add an href on the Torah hub that points at the new page.",
     "noindex": "Remove unexpected noindex or redirect markup, or add the page to the intentional allowlist.",
@@ -858,7 +868,14 @@ def poll_window_hash(parts):
 
 
 def sentence_has_poll_wording(sentence):
-    if POLL_WORD.search(sentence) or POLLSTER.search(sentence):
+    if POLL_WORD.search(sentence):
+        return True
+    for match in POLLSTER.finditer(sentence):
+        name = match.group(0)
+        if re.search(r"(?i)maariv|מעריב", name) and PRAYER_CONTEXT.search(sentence):
+            continue
+        if re.search(r"(?i)lazar|smith|לזר|סמית", name) and not PERCENT_OR_SEATS.search(sentence):
+            continue
         return True
     if re.search(r"(?<![\u0590-\u05FF])כאן(?![\u0590-\u05FF])", sentence):
         if KAN_POLLSTER.search(sentence):
@@ -868,8 +885,8 @@ def sentence_has_poll_wording(sentence):
     return False
 
 
-def load_poll_allowlist(path=POLL_ALLOWLIST_PATH):
-    if not os.path.isfile(path):
+def load_poll_entries(path, label):
+    if not path or not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
@@ -877,10 +894,52 @@ def load_poll_allowlist(path=POLL_ALLOWLIST_PATH):
     for entry in entries:
         if not str(entry.get("reason") or "").strip():
             raise ValueError(
-                "allowlist entry missing reason: "
+                f"{label} entry missing reason: "
                 + str(entry.get("url") or "unknown URL")
             )
     return entries
+
+
+def load_poll_allowlist(path=POLL_ALLOWLIST_PATH):
+    return load_poll_entries(path, "allowlist")
+
+
+def load_poll_baseline(path=None):
+    chosen = path or POLL_BASELINE_OVERRIDE or POLL_BASELINE_PATH
+    return load_poll_entries(chosen, "baseline")
+
+
+def strip_digits(sentence):
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", sentence)).strip()
+
+
+def resolve_poll_entry(entry):
+    url = entry.get("url") or ""
+    path = path_from_url(url, SITE_DEFAULT)
+    rel = rel_for_path(path) if path else ""
+    local = os.path.join(ROOT, rel) if rel else ""
+    if not local or not os.path.isfile(local):
+        return ""
+    with open(local, encoding="utf-8") as fh:
+        for item in poll_hits(fh.read()):
+            if item["hash"] == entry.get("hash"):
+                return strip_digits(item["sentence"])
+    return ""
+
+
+def check_proposed_allowlist():
+    active = {(e.get("url", "").rstrip("/"), e.get("hash")) for e in load_poll_allowlist()}
+    proposed = load_poll_entries(POLL_PROPOSED_PATH, "proposed allowlist")
+    problems = []
+    for entry in proposed:
+        key = ((entry.get("url") or "").rstrip("/"), entry.get("hash"))
+        sentence = resolve_poll_entry(entry)
+        print(f"PROPOSED {entry.get('url')} line {entry.get('line')}: {sentence or 'UNRESOLVED'}")
+        if key in active:
+            problems.append(f"duplicate hash with active allowlist: {entry.get('url')}")
+        if not sentence:
+            problems.append(f"proposed hash does not resolve: {entry.get('url')}")
+    return problems
 
 
 def _neighbor_index(sentences, index, step):
@@ -2105,16 +2164,38 @@ def check_html_page(
         (entry.get("url", "").rstrip("/"), entry.get("hash"))
         for entry in allow_entries
     }
+    try:
+        baseline_entries = load_poll_baseline()
+    except ValueError as exc:
+        report.add(page_url, "poll_baseline", "fail", str(exc), resource="scripts/check-live-poll-baseline.json")
+        baseline_entries = []
+    baseline = {
+        (entry.get("url", "").rstrip("/"), entry.get("hash"))
+        for entry in baseline_entries
+    }
     open_hits = []
     allowed_hits = []
+    baseline_hits = []
     for item in found_polls:
         key = (page_url.rstrip("/"), item["hash"])
         site_key = (live_url(SITE_DEFAULT, path).rstrip("/"), item["hash"])
         if key in allowed or site_key in allowed:
             allowed_hits.append(item)
             POLL_ALLOWLIST_SEEN.add((site_key[0], item["hash"]))
+        elif key in baseline or site_key in baseline:
+            baseline_hits.append(item)
+            POLL_BASELINE_SEEN.add((site_key[0], item["hash"]))
         else:
             open_hits.append(item)
+            POLL_CANDIDATES.append(
+                {
+                    "url": site_key[0],
+                    "hash": item["hash"],
+                    "sentence": strip_digits(item["sentence"]),
+                    "line": item["line"],
+                    "reason": "",
+                }
+            )
     if open_hits:
         lines = []
         for item in open_hits:
@@ -2128,7 +2209,15 @@ def check_html_page(
             "poll or exit-poll figures on line(s) " + ", ".join(str(n) for n in lines),
             resource=rel,
         )
-    elif allowed_hits:
+    if baseline_hits:
+        report.add(
+            page_url,
+            "poll_figures",
+            "info",
+            f"baseline poll window (reviewed, not approved); {len(baseline_hits)} window(s)",
+            resource=rel,
+        )
+    elif allowed_hits and not open_hits and not baseline_hits:
         report.add(
             page_url,
             "poll_figures",
@@ -2136,7 +2225,7 @@ def check_html_page(
             "allowlisted poll sentence (reviewed)",
             resource=rel,
         )
-    else:
+    elif not open_hits and not baseline_hits and not allowed_hits:
         report.add(page_url, "poll_figures", "pass", "no poll or exit-poll figures", resource=rel)
 
     if is_election_path(path):
@@ -2583,6 +2672,10 @@ def run_checks(args):
     paths = []
     report = Report()
     POLL_ALLOWLIST_SEEN.clear()
+    POLL_BASELINE_SEEN.clear()
+    POLL_CANDIDATES.clear()
+    global POLL_BASELINE_OVERRIDE
+    POLL_BASELINE_OVERRIDE = getattr(args, "poll_baseline", "") or ""
 
     try:
         if args.pr:
@@ -2679,6 +2772,37 @@ def run_checks(args):
                     "stale allowlist entry",
                     resource=url or "scripts/check-live-poll-allowlist.json",
                 )
+        try:
+            baseline_stale = load_poll_baseline()
+        except ValueError as exc:
+            report.add(
+                SITE_DEFAULT,
+                "poll_baseline",
+                "fail",
+                str(exc),
+                resource="scripts/check-live-poll-baseline.json",
+            )
+            baseline_stale = []
+        for entry in baseline_stale:
+            url = (entry.get("url") or "").rstrip("/")
+            digest = entry.get("hash") or ""
+            if url in checked_urls and (url, digest) not in POLL_BASELINE_SEEN:
+                report.add(
+                    url or SITE_DEFAULT,
+                    "poll_baseline",
+                    "warn",
+                    "stale baseline entry",
+                    resource=url or "scripts/check-live-poll-baseline.json",
+                )
+        if getattr(args, "write_baseline_candidates", ""):
+            out = args.write_baseline_candidates
+            if os.path.abspath(out) == os.path.abspath(POLL_BASELINE_PATH):
+                print("Refusing to write the real baseline file.", file=sys.stderr)
+                return 1
+            with open(out, "w", encoding="utf-8") as fh:
+                json.dump({"entries": POLL_CANDIDATES}, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+            print(f"Wrote {len(POLL_CANDIDATES)} baseline candidate(s) to {out}")
 
         payload = report.payload()
         summary = payload["summary"]
@@ -2991,6 +3115,9 @@ def run_self_test():
                         f"known false-positive sentence is allowlisted: {rel}",
                     )
 
+    for problem in check_proposed_allowlist():
+        expect(False, problem)
+
     if failures:
         for item in failures:
             print("SELF-TEST FAIL:", item)
@@ -3029,6 +3156,16 @@ def build_parser():
         "--check-allowlist",
         action="store_true",
         help="Check every active allowlist entry against the live site",
+    )
+    parser.add_argument(
+        "--write-baseline-candidates",
+        metavar="OUT",
+        help="Write non-allowlisted poll windows to OUT for review; never writes the baseline file",
+    )
+    parser.add_argument(
+        "--poll-baseline",
+        metavar="PATH",
+        help="Load a temporary poll baseline file instead of the optional repo baseline",
     )
     return parser
 

@@ -86,9 +86,9 @@
     },
     {
       "url": "https://aryehleibtoren.com/elections/israel-2026/how-votes-become-seats/",
-      "hash": "d15e2329269669d208f06ebe89d13ae013cceb6120585228e5f6c678c6b3ba12",
+      "hash": "4d21f34f54840f583b634d45229dff457822ac3740f6eb69ed7783677fe5a89d",
       "reason": "false positive: disclaimer; the next sentence names the election number",
-      "line": 6,
+      "line": 166,
       "added": "2026-12-29"
     },
     {
@@ -114,9 +114,9 @@
     },
     {
       "url": "https://aryehleibtoren.com/elections/israel-2026/threshold/",
-      "hash": "7cd939c424caef10af36522fac74d6a520e9c05e004e2f69137235f357fd0229",
+      "hash": "df208c557b60ff41350fdf865ce133c68a39c454b1f6b494a85efa73a2216b50",
       "reason": "false positive: general statement about late polls; the next sentence is a personal count labelled not a named poll",
-      "line": 124,
+      "line": 123,
       "added": "2026-12-29"
     },
     {
@@ -128,9 +128,9 @@
     },
     {
       "url": "https://aryehleibtoren.com/he/elections/israel-2026/threshold/",
-      "hash": "15da2280437414d7aadcc3762f9233e90516e31dccb113f2f14bafc2af1b11ac",
+      "hash": "1f42fd6756e5807e75d991a8744f5c618517d096dd3fc52480f223171c59f79d",
       "reason": "false positive: general statement about recent polls; the next sentence is a personal count labelled not a named poll",
-      "line": 123,
+      "line": 122,
       "added": "2026-12-29"
     },
     {
@@ -247,9 +247,9 @@
     },
     {
       "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
-      "hash": "c787290177df57a16007b310055eddbbcd579ab5b7b39a6460fbc87227c7f93e",
+      "hash": "66f0008dbcb83fb68d401d02a60edeeb9708c776ef3b1c5d4d5762d2f9cad81a",
       "reason": "false positive: citation; the next sentence is the poll's source and date",
-      "line": 168,
+      "line": 167,
       "added": "2026-12-29"
     },
     {
