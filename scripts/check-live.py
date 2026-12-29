@@ -144,7 +144,8 @@ NAMED_POLLSTER = re.compile(
     r"(?i)(?:\bDatafolha\b|\bAtlasIntel\b|\bRasmussen\b|\bKantar\b|\bMidgam\b|"
     r"\bMaariv\b|\bLazar\b|\bHaMadad\b|\bChannel\s*1[234]\b|\bKan(?:'s)?\b|"
     r"\bDirect Polls\b|\bThe Petek\b|\bZman Yisrael\b|\bThe Economist\b|"
-    r"\bPanel4All\b|דאטאפוליה|מעריב|לזר|הַמִּדְגָּם|המדגם|חדשות\s*1[234]|כאן)"
+    r"\bPanel4All\b|דאטאפוליה|מעריב|לזר|הַמִּדְגָּם|המדגם|חדשות\s*1[234]|"
+    r"(?<![\u0590-\u05FF])כאן\s*11(?![\u0590-\u05FF]))"
 )
 POLL_INSTRUCTION = re.compile(
     r"(?i)(?:reading polls|rule of thumb|קריאת סקרים|כלל אצבע)"
@@ -152,9 +153,12 @@ POLL_INSTRUCTION = re.compile(
 THRESHOLD_TALK = re.compile(
     r"(?i)(?:threshold|electoral bar|אחוז החסימה|רשימה שמקבלת)"
 )
-FORMULA_TALK = re.compile(
-    r"(?i)(?:gallagher|wasted vote|גלאגר|הלכו לאיבוד)"
+POLLED_AT = re.compile(r"(?i)\bpolled at\s+\d+(?:[.,]\d+)?\s*%?")
+CLAUSE_SPLIT = re.compile(
+    r"(?:;|(?<!\d),(?!\d)|\bbut\b|\bwhile\b|אבל|בעוד)",
+    re.I,
 )
+HEADING_LINE = re.compile(r"<h[1-6]\b", re.I)
 URL_OR_ATTR = re.compile(
     r"""(?ix)
     https?://[^\s"'<>]+
@@ -666,9 +670,32 @@ def poll_sentences(text):
     return [part.strip() for part in re.split(r"(?<=[.!?])\s+", cleaned) if part.strip()]
 
 
+def clause_has_figure(clause):
+    text = THRESHOLD_FIGURE.sub(" ", clause)
+    return bool(POLL_FIGURE.search(text) or POLLING_AT.search(text) or POLLED_AT.search(text))
+
+
+def clause_has_poll(clause):
+    return bool(
+        POLL_WORD.search(clause)
+        or NAMED_POLLSTER.search(clause)
+        or POLLING_AT.search(clause)
+        or POLLED_AT.search(clause)
+    )
+
+
 def active_poll_text(sentence):
-    clauses = [part.strip() for part in re.split(r"[;]", sentence) if part.strip()]
-    kept = [part for part in clauses if not NOT_A_POLL.search(part)]
+    clauses = [part.strip() for part in CLAUSE_SPLIT.split(sentence) if part.strip()]
+    drop = set()
+    for index, clause in enumerate(clauses):
+        if not NOT_A_POLL.search(clause):
+            continue
+        drop.add(index)
+        if clause_has_figure(clause):
+            continue
+        if index and clause_has_figure(clauses[index - 1]) and not clause_has_poll(clauses[index - 1]):
+            drop.add(index - 1)
+    kept = [clause for index, clause in enumerate(clauses) if index not in drop]
     return " ".join(kept)
 
 
@@ -682,22 +709,32 @@ def _near(sentence, left, right, window=70):
 
 def sentence_poll_context(sentence):
     text = active_poll_text(sentence)
-    if POLL_INSTRUCTION.search(text) or THRESHOLD_TALK.search(text):
+    if POLL_INSTRUCTION.search(text):
         return False
-    return bool(POLL_WORD.search(text) or NAMED_POLLSTER.search(text) or POLLING_AT.search(text))
+    return bool(
+        POLL_WORD.search(text)
+        or NAMED_POLLSTER.search(text)
+        or POLLING_AT.search(text)
+        or POLLED_AT.search(text)
+    )
 
 
 def sentence_poll_figure(sentence):
     text = THRESHOLD_FIGURE.sub(" ", active_poll_text(sentence))
-    return bool(POLL_FIGURE.search(text) or POLLING_AT.search(text))
+    if THRESHOLD_TALK.search(text) and not (
+        NAMED_POLLSTER.search(text) or POLLING_AT.search(text) or POLLED_AT.search(text)
+    ):
+        leftover = POLL_FIGURE.findall(text)
+        if leftover and all(re.search(r"(?i)seats?|מושבים|מנדטים", item) for item in leftover):
+            if not re.search(r"\d+(?:[.,]\d+)?\s*%", text):
+                return False
+    return bool(POLL_FIGURE.search(text) or POLLING_AT.search(text) or POLLED_AT.search(text))
 
 
 def sentence_is_poll_figure(sentence, neighbors=()):
     text = active_poll_text(sentence)
-    if POLLING_AT.search(text) and not THRESHOLD_TALK.search(text):
+    if (POLLING_AT.search(text) or POLLED_AT.search(text)) and sentence_poll_figure(sentence):
         return True
-    if THRESHOLD_TALK.search(text) or FORMULA_TALK.search(text):
-        return False
     if not sentence_poll_figure(sentence):
         return False
     figures = THRESHOLD_FIGURE.sub(" ", text)
@@ -706,7 +743,10 @@ def sentence_is_poll_figure(sentence, neighbors=()):
     if sentence_poll_context(sentence):
         if NAMED_POLLSTER.search(text):
             return True
-        return _near(figures, POLL_WORD, POLL_FIGURE, window=120) or bool(POLLING_AT.search(text))
+        return (
+            _near(figures, POLL_WORD, POLL_FIGURE, window=120)
+            or bool(POLLING_AT.search(text) or POLLED_AT.search(text))
+        )
     return any(sentence_poll_context(item) for item in neighbors)
 
 
@@ -714,17 +754,22 @@ def poll_figure_lines(page_text):
     hits = []
     sentences = []
     for number, line in enumerate(page_text.splitlines(), 1):
+        heading = bool(HEADING_LINE.search(line))
         for sentence in poll_sentences(line):
-            sentences.append((number, sentence))
+            sentences.append((number, sentence, heading))
         for match in META_DESCRIPTION.finditer(line):
             content = html.unescape(match.group(1) or match.group(2) or "")
             for sentence in poll_sentences(content):
-                sentences.append((number, sentence))
-    for index, (number, sentence) in enumerate(sentences):
+                sentences.append((number, sentence, False))
+    for index, (number, sentence, _heading) in enumerate(sentences):
         neighbors = []
-        if index:
+        if index and not sentences[index - 1][2] and sentences[index - 1][0] == number:
             neighbors.append(sentences[index - 1][1])
-        if index + 1 < len(sentences):
+        if (
+            index + 1 < len(sentences)
+            and not sentences[index + 1][2]
+            and sentences[index + 1][0] == number
+        ):
             neighbors.append(sentences[index + 1][1])
         if sentence_is_poll_figure(sentence, neighbors) and number not in hits:
             hits.append(number)
@@ -2624,7 +2669,10 @@ def run_self_test():
         path = os.path.join(ROOT, rel)
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
-                expect(poll_figure_lines(fh.read()), f"N1 real poll page still fails: {rel}")
+                hits = poll_figure_lines(fh.read())
+                expect(hits, f"N1 real poll page still fails: {rel}")
+                if rel == "writing/the-number-that-will-not-close.html":
+                    expect(116 in hits, "N9 line 116 poll sentence is reported again")
     false_pages = [
         "elections/israel-2026/index.html",
         "he/elections/israel-2026/index.html",

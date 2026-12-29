@@ -1,0 +1,1 @@
+<p>Threshold waste: a list polled at 12% (Example List in Zman Yisrael) or 8% (Other List) gets zero seats, and its votes vanish from the seat table.</p>
