@@ -20,10 +20,20 @@ same path (/he/about/ -> /about/), plus the Hebrew essays mapped to an English
 essay with a different slug in HE_EN_PAIRS below, gets hreflang links
 (en, he, and x-default -> English) on both entries.
 
-lastmod: URLs already in sitemap.xml keep their existing lastmod date.
-A new URL gets the file's last git commit date, or today's date if the file
-is not committed yet. Run it on a full clone (a shallow clone gives wrong
-dates for new files).
+lastmod: an existing URL keeps its stored date when the page or PDF has not
+changed since that date. The comparison ignores shared chrome (the site
+header and its menu, the footer, and the visitor-counter script), so a
+site-wide menu or footer edit does not refresh every lastmod. Page content
+does count, including the body, title, description, canonical, share tags,
+structured data, and in-page navigation such as Keep reading or a booklet
+contents list. If the file has changed since the stored date, lastmod becomes
+the date of the latest such change, or today's date when that change is not
+committed yet. A stored date can be earlier than the file's first commit, for
+example a publication date; that date stays when the file has not changed
+since it was added. A new URL gets the same change date, or today's date if
+the file is not committed yet. Directory URLs such as /writing/ are read from
+writing/index.html. Run it on a full clone (a shallow clone gives wrong
+dates).
 
 Existing sitemap order is kept; new URLs are appended.
 Uses only Python's standard library.
@@ -57,6 +67,17 @@ NS = {
     "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
     "xhtml": "http://www.w3.org/1999/xhtml",
 }
+HEADER = re.compile(r"<header\b[^>]*>.*?</header>", re.I | re.S)
+# Site menu only. In-page nav, such as Keep reading, has a class and stays.
+SITE_NAV = re.compile(r"<nav\s*>.*?</nav>", re.I | re.S)
+FOOTER = re.compile(r"<footer\b[^>]*>.*?</footer>", re.I | re.S)
+GOATCOUNTER = re.compile(
+    r"<script\b[^>]*goatcounter[^>]*>.*?</script>",
+    re.I | re.S,
+)
+WHITESPACE = re.compile(r"\s+")
+_HISTORY = {}
+_BLOB = {}
 
 # Hebrew essay -> English twin (path form used by urls()). Keep in sync when a pair is added.
 HE_EN_PAIRS = {
@@ -210,12 +231,107 @@ def pdfs_added_since_sitemap():
     return added
 
 
+def rel_for_url(path):
+    if path.endswith(".pdf"):
+        return path.lstrip("/")
+    return file_for_url(path)
+
+
+def git_bytes(*args):
+    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True)
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def blob_at(rev, rel):
+    key = (rev, rel)
+    if key not in _BLOB:
+        _BLOB[key] = git_bytes("show", f"{rev}:{rel}")
+    return _BLOB[key]
+
+
+def file_history(rel):
+    if rel not in _HISTORY:
+        out = git("log", "--format=%H %cI", "--", rel)
+        rows = []
+        for line in out.splitlines():
+            sha, stamp = line.split()
+            rows.append((sha, stamp[:10]))
+        _HISTORY[rel] = rows
+    return _HISTORY[rel]
+
+
+def working_bytes(rel):
+    path = os.path.join(ROOT, rel)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def significant_form(rel, data):
+    """Comparable content for lastmod. PDFs use raw bytes."""
+    if data is None:
+        return None
+    if rel.lower().endswith(".pdf"):
+        return data
+    text = data.decode("utf-8", "replace")
+    text = HEADER.sub("", text)
+    text = SITE_NAV.sub("", text)
+    text = FOOTER.sub("", text)
+    text = GOATCOUNTER.sub("", text)
+    return WHITESPACE.sub(" ", text).strip()
+
+
+def parent_bytes(sha, rel):
+    return blob_at(f"{sha}^", rel)
+
+
+def latest_significant_date(rel):
+    """Date of the latest non-chrome change, or today for an uncommitted one."""
+    current = working_bytes(rel)
+    head = blob_at("HEAD", rel)
+    if current is not None and significant_form(rel, current) != significant_form(rel, head):
+        return datetime.date.today().isoformat()
+    history = file_history(rel)
+    if not history:
+        return datetime.date.today().isoformat()
+    for sha, date in history:
+        now = blob_at(sha, rel)
+        prev = parent_bytes(sha, rel)
+        if significant_form(rel, now) != significant_form(rel, prev):
+            return date
+    return history[-1][1]
+
+
+def baseline_bytes(rel, stored):
+    """File bytes on the stored lastmod date, or at first commit if newer."""
+    history = file_history(rel)
+    if not history:
+        return None
+    for sha, date in history:
+        if date <= stored:
+            return blob_at(sha, rel)
+    return blob_at(history[-1][0], rel)
+
+
+def refreshed_lastmod(path, stored):
+    rel = rel_for_url(path)
+    if not stored:
+        return latest_significant_date(rel)
+    current = working_bytes(rel)
+    baseline = baseline_bytes(rel, stored)
+    if significant_form(rel, current) == significant_form(rel, baseline):
+        return stored
+    fresh = latest_significant_date(rel)
+    if fresh > stored:
+        return fresh
+    return stored
+
+
 def git_lastmod(path):
-    rel = file_for_url(path) if not path.endswith(".pdf") else path.lstrip("/")
-    date = git("log", "-1", "--format=%cs", "--", rel)
-    if date:
-        return date
-    return datetime.date.today().isoformat()
+    return latest_significant_date(rel_for_url(path))
 
 
 def hreflang_pairs(pages):
@@ -285,10 +401,7 @@ def main():
 
     lastmods = {}
     for u in ordered:
-        if u in previous_lastmods:
-            lastmods[u] = previous_lastmods[u]
-        else:
-            lastmods[u] = git_lastmod(u)
+        lastmods[u] = refreshed_lastmod(u, previous_lastmods.get(u, ""))
 
     write_sitemap(ordered, lastmods, pages, hreflang_pairs(pages))
 
