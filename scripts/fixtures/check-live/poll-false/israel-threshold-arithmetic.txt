@@ -1,0 +1,1 @@
+<p>Because 3.25% of 120 seats is 4 seats, a list polling 4 is either in with 4 or out with 0.</p>

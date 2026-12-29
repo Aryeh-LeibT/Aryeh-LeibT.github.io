@@ -107,12 +107,41 @@ SHARED_ALL_PAGES = {
     "manifest.webmanifest",
     "favicon.png",
     "images/favicon.png",
+    "_config.yml",
 }
+HEBREW_LETTER = r"\u0590-\u05FF"
 POLL_WORD = re.compile(
-    r"(?i)(?:exit[\s-]?polls?|\bpolls?\b|\bpolling\b|סקרים|סקר|משאל(?:י)?)"
+    "(?i)(?:exit[\\s-]?polls?|\\bpolls?\\b|\\bsurveys?\\b|\\bpollsters?\\b|"
+    "(?<![\u0590-\u05FF])סקר(?:ים)?(?![\u0590-\u05FF])|"
+    "(?<![\u0590-\u05FF])משאל(?:ים)?(?![\u0590-\u05FF]))"
 )
 POLL_FIGURE = re.compile(
-    r"(?:\d+(?:[.,]\d+)?\s*%|\d[\d,]*(?:\.\d+)?\s*(?:seats?|מושבים|מנדטים))"
+    r"(?:\d+(?:[.,]\d+)?\s*%|\d[\d,]*(?:\.\d+)?\s*(?:seats?|מושבים|מנדטים)|"
+    r"(?:seats?|מושבים|מנדטים)\s*[:=]?\s*\d[\d,]*(?:\.\d+)?)"
+)
+NOT_A_POLL = re.compile(
+    r"(?i)(?:not a (?:named )?poll|isn't a poll|is not a poll|"
+    r"illustrative numbers|לא סקר(?: בשם)?|אינו סקר)"
+)
+OFFICIAL_RESULT = re.compile(
+    r"(?i)(?:official results?|electoral court|\bTSE\b|ועדת הבחירות|"
+    r"תוצאות רשמיות)"
+)
+POLL_IDIOM = re.compile(
+    r"(?i)(?:goes? to the polls|went to the polls|polling stations?|"
+    r"polls close|until the polls)"
+)
+NAMED_POLLSTER = re.compile(
+    r"(?i)(?:Datafolha|AtlasIntel|Rasmussen|Kantar|Midgam|Maariv|Lazar|"
+    r"HaMadad|Channel\s*1[234]|Kan(?:'s)?|Direct Polls|The Petek|"
+    r"Zman Yisrael|The Economist|Panel4All|דאטאפוליה|מעריב|לזר|"
+    r"הַמִּדְגָּם|המדגם|חדשות\s*1[234]|כאן)"
+)
+URL_OR_ATTR = re.compile(
+    r"""(?ix)
+    https?://[^\s"'<>]+
+    | \b(?:href|src|content|alt|title)\s*=\s*(['"]).*?\1
+    """
 )
 THRESHOLD_FIGURE = re.compile(r"3[.,]25\s*%")
 SEAT_FIGURE = re.compile(
@@ -127,7 +156,7 @@ WHITESPACE = re.compile(r"\s+")
 GITHUB_IO = re.compile(r"github\.io", re.I)
 SW_VERSION = re.compile(r'const\s+VERSION\s*=\s*"([^"]+)"')
 TAGS = re.compile(r"<[^>]+>")
-PR_EXACT = re.compile(r"(?<!\d)#(\d+)(?!\d)")
+PR_EXACT = re.compile(r"\(#(\d+)\)\s*$")
 FIXES = {
     "http_200": "Restore the live URL so it returns HTTP 200 with the committed page.",
     "body_match": "Redeploy or correct the live page so its body matches the commit.",
@@ -317,7 +346,8 @@ def resolve_commit(sha):
 
 
 def subject_matches_pr(subject, number):
-    return any(int(found) == int(number) for found in PR_EXACT.findall(subject))
+    found = PR_EXACT.search(subject or "")
+    return bool(found) and int(found.group(1)) == int(number)
 
 
 def pr_merge_commit(number):
@@ -445,11 +475,34 @@ def path_from_url(url, base):
     return path
 
 
+# Different-slug pair that sitemap alternates and HE_EN_PAIRS currently omit.
+KNOWN_DIFFERENT_SLUG = {
+    "/writing/rushed-from-the-pit.html": "/he/writing/vayritzuhu/",
+    "/he/writing/vayritzuhu/": "/writing/rushed-from-the-pit.html",
+}
+SITEMAP_TWINS = {}
+
+
+def load_sitemap_twins(sitemap):
+    SITEMAP_TWINS.clear()
+    for url, entry in (sitemap or {}).items():
+        alts = (entry or {}).get("hreflang") or {}
+        english = path_from_url(alts.get("en") or "", SITE_DEFAULT)
+        hebrew = path_from_url(alts.get("he") or "", SITE_DEFAULT)
+        if english and hebrew and english.rstrip("/") != hebrew.rstrip("/"):
+            SITEMAP_TWINS[english] = hebrew
+            SITEMAP_TWINS[hebrew] = english
+
+
 def twin_path(path):
+    if path in KNOWN_DIFFERENT_SLUG:
+        return KNOWN_DIFFERENT_SLUG[path]
     if path in EN_HE_PAIRS:
         return EN_HE_PAIRS[path]
     if path in HE_EN_PAIRS:
         return HE_EN_PAIRS[path]
+    if path in SITEMAP_TWINS:
+        return SITEMAP_TWINS[path]
     if path.startswith("/he/"):
         return path[3:] or "/"
     if path == "/":
@@ -577,17 +630,51 @@ def host_is_flaky(url):
 
 
 def visible_text(fragment):
-    text = TAGS.sub(" ", fragment)
+    text = URL_OR_ATTR.sub(" ", fragment)
+    text = TAGS.sub(" ", text)
     text = html.unescape(text)
+    text = re.sub(r"https?://\S+", " ", text)
     return ISO_DATE.sub(" ", text)
+
+
+def poll_sentences(text):
+    cleaned = visible_text(text)
+    cleaned = POLL_IDIOM.sub(" ", cleaned)
+    return [part.strip() for part in re.split(r"(?<=[.!?])\s+", cleaned) if part.strip()]
+
+
+def _near(sentence, left, right, window=70):
+    for a in left.finditer(sentence):
+        for b in right.finditer(sentence):
+            if abs(a.start() - b.start()) <= window or abs(a.end() - b.start()) <= window:
+                return True
+    return False
+
+
+def sentence_is_poll_figure(sentence):
+    if NOT_A_POLL.search(sentence):
+        return False
+    figures = THRESHOLD_FIGURE.sub(" ", sentence)
+    figure_re = POLL_FIGURE
+    if not figure_re.search(figures):
+        return False
+    context = POLL_WORD.search(sentence) or NAMED_POLLSTER.search(sentence)
+    if not context:
+        return False
+    tied = bool(NAMED_POLLSTER.search(sentence)) or _near(
+        figures, POLL_WORD, figure_re, window=120
+    )
+    if not tied:
+        return False
+    if OFFICIAL_RESULT.search(sentence) and not _near(figures, POLL_WORD, figure_re, window=40):
+        return False
+    return True
 
 
 def poll_figure_lines(page_text):
     hits = []
     for number, line in enumerate(page_text.splitlines(), 1):
-        visible = visible_text(line)
-        figures = THRESHOLD_FIGURE.sub(" ", visible)
-        if POLL_WORD.search(visible) and POLL_FIGURE.search(figures):
+        if any(sentence_is_poll_figure(sentence) for sentence in poll_sentences(line)):
             hits.append(number)
     return hits
 
@@ -1059,6 +1146,7 @@ def expand_targets(changed, added, deleted, sha, base, report=None):
     skipped = []
     changed_html = set()
     html_at_commit = html_pages_at(sha)
+    load_sitemap_twins(sitemap_entries_at(sha or ""))
 
     def add_path(path, bucket):
         if path and path not in bucket:
@@ -1118,7 +1206,7 @@ def expand_targets(changed, added, deleted, sha, base, report=None):
         for rel in changed
         if not is_html_rel(rel)
         and rel not in ("sitemap.xml", "feed.xml", "llms.txt", "sw.js")
-        and is_published_rel(rel)
+        and (is_published_rel(rel) or rel in SHARED_ALL_PAGES)
     ]
     shared = [rel for rel in asset_changed if rel in SHARED_ALL_PAGES or rel.startswith("css/") or rel.startswith("js/")]
     if shared:
@@ -1571,12 +1659,20 @@ def check_html_page(
     else:
         desc = html.unescape(parsed.description).strip()
         length = len(desc)
-        if length < DESC_MIN or length > DESC_MAX:
+        if length > DESC_MAX:
+            report.add(
+                page_url,
+                "meta_description",
+                "fail",
+                f"meta description is {length} characters; the limit is {DESC_MAX}",
+                resource=rel,
+            )
+        elif length < DESC_MIN:
             report.add(
                 page_url,
                 "meta_description",
                 "warn",
-                f"meta description is present, length {length} (outside {DESC_MIN} to {DESC_MAX})",
+                f"meta description is present, length {length} (under {DESC_MIN})",
                 resource=rel,
             )
         else:
@@ -1925,6 +2021,7 @@ def check_sitewide(report, fetcher, base, sha, changed, added):
         report.add(sitemap_url, "sitemap_status", "pass", "sitemap.xml returns 200", resource="sitemap.xml")
         try:
             sitemap, _order, duplicates = parse_sitemap(fetched.text())
+            load_sitemap_twins(sitemap)
         except ET.ParseError as exc:
             report.add(sitemap_url, "sitemap_status", "fail", f"sitemap.xml is not valid XML: {exc}", resource="sitemap.xml")
             sitemap, duplicates = {}, []
@@ -2271,6 +2368,25 @@ def run_self_test():
     )
     expect(twin_path("/writing/") == "/he/writing/", "path-mirrored writing listings are twins")
     expect(
+        twin_path("/writing/rushed-from-the-pit.html") == "/he/writing/vayritzuhu/",
+        "N2 different-slug Hebrew twin is found",
+    )
+    load_sitemap_twins(
+        {
+            "https://aryehleibtoren.com/writing/sample.html": {
+                "hreflang": {
+                    "en": "https://aryehleibtoren.com/writing/sample.html",
+                    "he": "https://aryehleibtoren.com/he/writing/other-slug/",
+                }
+            }
+        }
+    )
+    expect(
+        twin_path("/writing/sample.html") == "/he/writing/other-slug/",
+        "N2 sitemap xhtml:link alternate is used as the twin",
+    )
+    SITEMAP_TWINS.clear()
+    expect(
         "significant_form" in dir(SITEMAP_MOD),
         "build-sitemap.py significant_form can be imported",
     )
@@ -2289,6 +2405,7 @@ def run_self_test():
         "D1 PDF reference is detected",
     )
     expect("css/styles.css" in SHARED_ALL_PAGES, "D1 shared CSS maps as a site-wide asset")
+    expect("_config.yml" in SHARED_ALL_PAGES, "N5 _config.yml maps to all pages")
 
     # D2: poll figures, English and Hebrew, no figures printed
     en_poll = "<p>Channel poll gives 42% and 18 seats.</p>"
@@ -2357,7 +2474,14 @@ def run_self_test():
     # D17: exact PR numbers
     expect(subject_matches_pr("fix sitemap (#234)", 234), "D17 exact (#234) matches")
     expect(not subject_matches_pr("fix sitemap (#234)", 23), "D17 --pr 23 does not match #234")
-    expect(subject_matches_pr("Merge pull request #23 from branch", 23), "D17 merge subject matches")
+    expect(
+        not subject_matches_pr("Homepage Recent papers and hub descriptions (audit #2) (hold for Aryeh's yes) (#218)", 2),
+        "N4 audit #2 does not match PR 2",
+    )
+    expect(
+        subject_matches_pr("Homepage Recent papers and hub descriptions (audit #2) (hold for Aryeh's yes) (#218)", 218),
+        "N4 trailing (#218) matches",
+    )
 
     expect(have_gh() in (True, False), "D7 have_gh returns a boolean even if gh is missing")
 
@@ -2411,6 +2535,47 @@ def run_self_test():
     if os.path.isfile(poll_fixture):
         with open(poll_fixture, encoding="utf-8") as fh:
             expect(poll_figure_lines(fh.read()), "fixture poll figure is detected")
+    false_dir = os.path.join(fixture_dir, "poll-false")
+    if os.path.isdir(false_dir):
+        for name in sorted(os.listdir(false_dir)):
+            with open(os.path.join(false_dir, name), encoding="utf-8") as fh:
+                expect(not poll_figure_lines(fh.read()), f"N1 false-positive fixture {name} is ignored")
+    real_pages = [
+        "elections/brazil-2026/index.html",
+        "he/elections/brazil-2026/index.html",
+        "elections/us-2026/index.html",
+        "he/elections/us-2026/index.html",
+        "writing/count-to-sixty-one.html",
+        "writing/right-or-palestine-the-arithmetic.html",
+        "he/writing/right-or-palestine/index.html",
+        "writing/standing-together-without-becoming-a-whip.html",
+        "writing/the-61-that-isnt-there.html",
+        "he/writing/the-61-that-isnt-there/index.html",
+        "writing/the-branded-bus-and-the-brit.html",
+        "writing/heaven-earth-witnesses-turnout-disqualification.html",
+    ]
+    for rel in real_pages:
+        path = os.path.join(ROOT, rel)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                expect(poll_figure_lines(fh.read()), f"N1 real poll page still fails: {rel}")
+    false_pages = [
+        "elections/israel-2026/index.html",
+        "he/elections/israel-2026/index.html",
+        "elections/israel-2026/threshold/index.html",
+        "he/elections/israel-2026/threshold/index.html",
+        "writing/brazil-counts-tonight.html",
+        "writing/hester-panim-shiviti-non-domination.html",
+        "writing/names-at-the-gate.html",
+        "writing/one-more-seat-if-both-clear.html",
+        "writing/the-patriotic-mask-october-2026-edition.html",
+    ]
+    for rel in false_pages:
+        path = os.path.join(ROOT, rel)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                hits = poll_figure_lines(fh.read())
+                expect(not hits, f"N1 false-positive page is ignored: {rel}")
 
     if failures:
         for item in failures:
