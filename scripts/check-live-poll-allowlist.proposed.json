@@ -384,6 +384,34 @@
       "reason": "false positive: qualitative remark about a fragmented field; the next sentence has a date",
       "line": 101,
       "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/levi-benjamin-second-tablets-10-tishrei.html",
+      "hash": "a035a6b9deb8a91850a9cf473cf0adcd6a67c6d7cc09c09a57deea9596cfb3b2",
+      "reason": "false positive: Maariv here is the evening prayer in the Yom Kippur service list; the numbers are dates",
+      "line": 109,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-gate-at-alumim-memory-non-domination.html",
+      "hash": "44cc434daf0277f197691da6f770a4e63d6fe4b690dd481c849adb15befb9615",
+      "reason": "false positive: Lazar is the author's given name in a bibliography citation; the next sentence has a year",
+      "line": 104,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/when-we-enforce-the-law-on-our-own.html",
+      "hash": "5bb0823cd31aa0af8400587923d054fb7f939f7f3db06f6e98a7dbb2a5d48f5f",
+      "reason": "false positive: Smith is a journalist's surname in a news citation; the numbers are dates and times",
+      "line": 129,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/who-decides-when-the-threat-is-immediate.html",
+      "hash": "7554cf158f0cbd3c15ed047a0b46fccd820b5c21a061435d4e20b8caddef1b5f",
+      "reason": "false positive: Lazar is a journalist's given name in a news citation; the numbers are dates",
+      "line": 146,
+      "added": "2026-12-29"
     }
   ]
 }

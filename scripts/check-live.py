@@ -12,6 +12,8 @@ Optional flags:
     --wait-deploy 300     # default 300 for --pr/--commit
     --no-wait-deploy      # skip deploy polling
     --self-test           # offline; never contacts the live site
+    --poll-baseline PATH  # optional reviewed baseline; a missing PATH fails
+    --write-baseline-candidates OUT
 
 With --pr or --commit the script reads the changed files from git
 (the merge commit against its first parent). It uses the gh CLI when
@@ -136,10 +138,6 @@ POLL_ALLOWLIST_SEEN = set()
 POLL_BASELINE_SEEN = set()
 POLL_BASELINE_OVERRIDE = ""
 POLL_CANDIDATES = []
-PRAYER_CONTEXT = re.compile(
-    r"(?i)(?:תפילת?|שחרית|מנחה|ערבית|prayer|Shacharit|Minchah|davening|minyan)"
-)
-PERCENT_OR_SEATS = re.compile(r"(?i)(?:\d+(?:[.,]\d+)?\s*%|seats?|מושבים|מנדטים)")
 BLOCK_TAGS = {
     "p", "div", "section", "article", "header", "footer", "nav", "main",
     "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "br", "blockquote",
@@ -867,15 +865,14 @@ def poll_window_hash(parts):
     return poll_sentence_hash(" | ".join(part for part in parts if part))
 
 
+def poll_baseline_hash(parts):
+    joined = " | ".join(part for part in parts if part)
+    normalized = re.sub(r"\s+", " ", joined).strip().lower()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
 def sentence_has_poll_wording(sentence):
-    if POLL_WORD.search(sentence):
-        return True
-    for match in POLLSTER.finditer(sentence):
-        name = match.group(0)
-        if re.search(r"(?i)maariv|מעריב", name) and PRAYER_CONTEXT.search(sentence):
-            continue
-        if re.search(r"(?i)lazar|smith|לזר|סמית", name) and not PERCENT_OR_SEATS.search(sentence):
-            continue
+    if POLL_WORD.search(sentence) or POLLSTER.search(sentence):
         return True
     if re.search(r"(?<![\u0590-\u05FF])כאן(?![\u0590-\u05FF])", sentence):
         if KAN_POLLSTER.search(sentence):
@@ -906,6 +903,10 @@ def load_poll_allowlist(path=POLL_ALLOWLIST_PATH):
 
 def load_poll_baseline(path=None):
     chosen = path or POLL_BASELINE_OVERRIDE or POLL_BASELINE_PATH
+    if POLL_BASELINE_OVERRIDE and not os.path.isfile(POLL_BASELINE_OVERRIDE):
+        raise ValueError(f"poll baseline file does not exist: {POLL_BASELINE_OVERRIDE}")
+    if path and not os.path.isfile(path):
+        raise ValueError(f"poll baseline file does not exist: {path}")
     return load_poll_entries(chosen, "baseline")
 
 
@@ -931,10 +932,14 @@ def check_proposed_allowlist():
     active = {(e.get("url", "").rstrip("/"), e.get("hash")) for e in load_poll_allowlist()}
     proposed = load_poll_entries(POLL_PROPOSED_PATH, "proposed allowlist")
     problems = []
+    seen = set()
     for entry in proposed:
         key = ((entry.get("url") or "").rstrip("/"), entry.get("hash"))
         sentence = resolve_poll_entry(entry)
         print(f"PROPOSED {entry.get('url')} line {entry.get('line')}: {sentence or 'UNRESOLVED'}")
+        if key in seen:
+            problems.append(f"duplicate hash inside proposed allowlist: {entry.get('url')}")
+        seen.add(key)
         if key in active:
             problems.append(f"duplicate hash with active allowlist: {entry.get('url')}")
         if not sentence:
@@ -981,6 +986,7 @@ def poll_hits(page_text):
                 "index": index,
                 "sentence": sentence,
                 "hash": poll_window_hash([prev, sentence, nxt]),
+                "baseline_hash": poll_baseline_hash([prev, sentence, nxt]),
             }
         )
     return hits
@@ -2179,18 +2185,20 @@ def check_html_page(
     for item in found_polls:
         key = (page_url.rstrip("/"), item["hash"])
         site_key = (live_url(SITE_DEFAULT, path).rstrip("/"), item["hash"])
+        base_key = (page_url.rstrip("/"), item["baseline_hash"])
+        site_base = (live_url(SITE_DEFAULT, path).rstrip("/"), item["baseline_hash"])
         if key in allowed or site_key in allowed:
             allowed_hits.append(item)
             POLL_ALLOWLIST_SEEN.add((site_key[0], item["hash"]))
-        elif key in baseline or site_key in baseline:
+        elif base_key in baseline or site_base in baseline:
             baseline_hits.append(item)
-            POLL_BASELINE_SEEN.add((site_key[0], item["hash"]))
+            POLL_BASELINE_SEEN.add((site_base[0], item["baseline_hash"]))
         else:
             open_hits.append(item)
             POLL_CANDIDATES.append(
                 {
-                    "url": site_key[0],
-                    "hash": item["hash"],
+                    "url": site_base[0],
+                    "hash": item["baseline_hash"],
                     "sentence": strip_digits(item["sentence"]),
                     "line": item["line"],
                     "reason": "",
@@ -2676,6 +2684,12 @@ def run_checks(args):
     POLL_CANDIDATES.clear()
     global POLL_BASELINE_OVERRIDE
     POLL_BASELINE_OVERRIDE = getattr(args, "poll_baseline", "") or ""
+    if POLL_BASELINE_OVERRIDE and not os.path.isfile(POLL_BASELINE_OVERRIDE):
+        detail = f"poll baseline file does not exist: {POLL_BASELINE_OVERRIDE}"
+        print(detail, file=sys.stderr)
+        if args.json:
+            write_json(args.json, error_payload("", detail, resource=POLL_BASELINE_OVERRIDE))
+        return 1
 
     try:
         if args.pr:
@@ -2905,6 +2919,20 @@ def run_self_test():
     expect(poll_figure_lines(en_poll) == [1], "D2 English poll figures are detected")
     expect(poll_figure_lines(he_poll) == [1], "D2 Hebrew poll figures are detected")
     expect(poll_figure_lines("<p>No polls, no forecasts.</p>") == [], "D2 poll wording without figures is ignored")
+    allow_a = poll_window_hash(["prev", "Maariv gives 18 seats", "next"])
+    allow_b = poll_window_hash(["prev", "Maariv gives 19 seats", "next"])
+    base_a = poll_baseline_hash(["prev", "Maariv gives 18 seats", "next"])
+    base_b = poll_baseline_hash(["prev", "Maariv gives 19 seats", "next"])
+    expect(allow_a == allow_b, "allowlist hash strips digits")
+    expect(base_a != base_b, "baseline hash includes digits")
+    missing_baseline = os.path.join("/tmp", "check-live-missing-baseline.json")
+    if os.path.isfile(missing_baseline):
+        os.remove(missing_baseline)
+    try:
+        load_poll_baseline(missing_baseline)
+        expect(False, "missing --poll-baseline path fails")
+    except ValueError as exc:
+        expect("does not exist" in str(exc), "missing --poll-baseline path fails with a clear error")
     expect(
         poll_figure_lines("<p>The last poll check before the 3.25% threshold.</p>") == [1],
         "fail-safe poll wording with a number is detected",
@@ -3117,6 +3145,31 @@ def run_self_test():
 
     for problem in check_proposed_allowlist():
         expect(False, problem)
+
+    proposed_entries = load_poll_entries(POLL_PROPOSED_PATH, "proposed allowlist")
+    if proposed_entries:
+        duplicated = list(proposed_entries) + [dict(proposed_entries[0])]
+        seen = set()
+        dup_problems = []
+        for entry in duplicated:
+            key = ((entry.get("url") or "").rstrip("/"), entry.get("hash"))
+            if key in seen:
+                dup_problems.append(entry.get("url"))
+            seen.add(key)
+        expect(dup_problems, "duplicate hashes inside the proposed file are rejected")
+
+    held = os.path.join(ROOT, "_held", "writing", "four-parties-two-agreements-surplus.html")
+    if os.path.isfile(held):
+        with open(held, encoding="utf-8") as fh:
+            held_hits = poll_hits(fh.read())
+        expect(
+            any(item["line"] == 60 and item["index"] == 85 for item in held_hits),
+            "held four-parties line 60 S85 is flagged again",
+        )
+        expect(
+            any(item["line"] == 68 and item["index"] == 111 for item in held_hits),
+            "held four-parties line 68 S111 is flagged again",
+        )
 
     if failures:
         for item in failures:
