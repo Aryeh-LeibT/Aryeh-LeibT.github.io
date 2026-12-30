@@ -1,0 +1,417 @@
+{
+  "entries": [
+    {
+      "url": "https://aryehleibtoren.com/he/",
+      "hash": "3513ffed6441d96faaa7ffb611987a817d158985d4d1bdd5a5c808ea55df5bda",
+      "reason": "false positive: topic listing; the numbers are the election date",
+      "line": 88,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections-2026/",
+      "hash": "1129f01982cbf78e30b61b615e992455e96ee6af918bccaf5a91f09bb722d239",
+      "reason": "false positive: topic listing; the number is the majority size",
+      "line": 80,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections-2026/",
+      "hash": "bdff9cd7cf21d2f9ee528f95fe05b0de0a03d88b172a649dfaf2e7207bf09462",
+      "reason": "false positive: general statement about polls; the next sentence's number is the majority size",
+      "line": 82,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/",
+      "hash": "2866bde78235bdb1ee3e0f2cff41dd1880e51b81d99ca4b767da8dc3345b452e",
+      "reason": "false positive: hub description; the next sentence has phase and date numbers",
+      "line": 95,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/",
+      "hash": "96414fca7d0fe5a97ccc0b13dbad96d2726c051f7c262d419f4b353a38339556",
+      "reason": "false positive: hub description; the next sentence has date numbers",
+      "line": 94,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/brazil-2026/map/",
+      "hash": "2eaee40b4bc0815b98c83366c6d47a622855e15262692bac838bb99f3fc692e5",
+      "reason": "false positive: election-day phrase, polls close",
+      "line": 97,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/",
+      "hash": "8c2dcf04d65f4a1fa8ed283938b3c1aff67e3624dbaff2f087ab0bd77e4b7e38",
+      "reason": "false positive: poll-blackout notice; the next line gives the legal threshold",
+      "line": 97,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/",
+      "hash": "d9eae3966af1b097ae72c21b8b03c1a29281a4c2b5ab2cc9f2959269bdc253f1",
+      "reason": "false positive: poll-blackout notice with the election date",
+      "line": 113,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/israel-2026/",
+      "hash": "3fc97e8fd82c49d294dcaca81bdd7bb12b8581b98d571b049f1a0ee295b934d6",
+      "reason": "false positive: poll-blackout notice; the next line gives the legal threshold",
+      "line": 96,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/israel-2026/",
+      "hash": "7c2801a9d345b15997e79aa2e168f21ab19e1ccaf97f9a90d2b1d8cfc7c62ad9",
+      "reason": "false positive: poll-blackout notice with the election date",
+      "line": 112,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/how-votes-become-seats/",
+      "hash": "1eddbd2915c543a83049ff2f69188ff7aecb8083f938ddac685e0ea2a076d393",
+      "reason": "false positive: hypothetical explainer saying it uses no polls; the next sentence gives seat totals and the legal threshold",
+      "line": 9,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/how-votes-become-seats/",
+      "hash": "dcaf24fbff9f3e09627abbaf5b405746410d4b4a8889671e949fe13170329416",
+      "reason": "false positive: disclaimer; the next sentence gives the slide count",
+      "line": 96,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/how-votes-become-seats/",
+      "hash": "4d21f34f54840f583b634d45229dff457822ac3740f6eb69ed7783677fe5a89d",
+      "reason": "false positive: disclaimer; the next sentence names the election number",
+      "line": 166,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/split-or-resignation/",
+      "hash": "5ba4e533b342273804252e57dcc8f1227bf80f14e6b092c28abd53cc1b9f6b1e",
+      "reason": "false positive: threshold arithmetic; lists polling under the legal threshold",
+      "line": 125,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/threshold/",
+      "hash": "808427e83034063c2a4be0570cf4f24275da31fd88b0241927ee6295215c1888",
+      "reason": "false positive: poll-blackout notice",
+      "line": 106,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/threshold/",
+      "hash": "d7ad805303822346f97e282961fd8e6aed2ab26d54584dd529f8e1fc25339752",
+      "reason": "false positive: seat arithmetic formula about polling near the legal threshold",
+      "line": 121,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/threshold/",
+      "hash": "df208c557b60ff41350fdf865ce133c68a39c454b1f6b494a85efa73a2216b50",
+      "reason": "false positive: general statement about late polls; the next sentence is a personal count labelled not a named poll",
+      "line": 123,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/israel-2026/threshold/",
+      "hash": "2402f710bae1a744fb8564e510765705bcaed1304d9d4482bf6d1c8555bff13e",
+      "reason": "false positive: poll-blackout notice",
+      "line": 105,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/israel-2026/threshold/",
+      "hash": "1f42fd6756e5807e75d991a8744f5c618517d096dd3fc52480f223171c59f79d",
+      "reason": "false positive: general statement about recent polls; the next sentence is a personal count labelled not a named poll",
+      "line": 122,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/",
+      "hash": "58b1969f71f7cc7e8245b9f2ef6dc3df9d36e8bc2ce9add6e23d3b87173d709a",
+      "reason": "false positive: listing blurb; date numbers only, no poll figure",
+      "line": 710,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/",
+      "hash": "70ac2a02cc96e8a95684ca15d545b57d68b9033daae18edc2581537f2087fcec",
+      "reason": "false positive: listing blurb; channel numbers and the legal threshold, no poll figure",
+      "line": 914,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/",
+      "hash": "966ef76a6dc92aec37c76964b37959a1b7078d54de9d9047cdbf4832a21c3c69",
+      "reason": "false positive: listing blurb; describes reasons polls differ, with the legal threshold and a date",
+      "line": 954,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/writing/",
+      "hash": "01ae47f27e70d8a371e93a67f76618ed6819a6e692189f9534ce1e511ef4852a",
+      "reason": "false positive: listing blurb; the next text is a date",
+      "line": 145,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/before-you-share.html",
+      "hash": "ce6098c6be1f5edb71e19f5552eb01682d8a06fe06e1295974fed8e7ee6b9bed",
+      "reason": "false positive: legal publication ban, with times and dates",
+      "line": 130,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/before-you-share.html",
+      "hash": "f092ff5908f3f5aa95391b1e95528068fd48b327588619fc294861a34588b3d6",
+      "reason": "false positive: warning about leaked polls; the next sentence is a dated citation",
+      "line": 130,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/beyond-tolerance-covenantal-pluralism.html",
+      "hash": "5731869c37f4fb5b69d8cdb3761b679b0e5d85948f788f46b5e9e5aa8fbfcb93",
+      "reason": "false positive: non-election survey mention; the next sentence gives a count of criteria",
+      "line": 107,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/brazil-counts-tonight.html",
+      "hash": "d3264817b71fe7ad8409f6b9510f3b4171c11306b6d4922d0fb32c8df2861b22",
+      "reason": "false positive: election-day phrase, polls open and close times",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/covenantal-accountability-in-the.html",
+      "hash": "90867be75e7e03567cc098c3e1af0789cff0f6c6c9a38767afefb56ee625e2a7",
+      "reason": "false positive: citation title",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/covenantal-free-will-limited-dominion.html",
+      "hash": "7e7767bfe0584b8cca3ac6608aa59cb618552b505d1f701dcd11c57796d5fd0d",
+      "reason": "false positive: citation title",
+      "line": 100,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/cr-haazinu-non-domination.html",
+      "hash": "669ffc408def57e7bcb9791657cdc9397e249d2abe8833a55bd07b8e45c540ee",
+      "reason": "false positive: citation title",
+      "line": 128,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/heaven-and-earth-as-constitutional-witnesses.html",
+      "hash": "8fdf4b7e50381e70d871de66a7c7d75deea90d20552a373c67a1a26db498ac89",
+      "reason": "false positive: citation title",
+      "line": 102,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/limited-kingship-permanent-architecture.html",
+      "hash": "169f09ad6b98bf386bf5d778ab8f48966171b79bde97ba14a208bf57ed1ad950",
+      "reason": "false positive: citation title, a structural survey unrelated to elections",
+      "line": 186,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/media-memory-covenantal-accountability.html",
+      "hash": "961202495c5a457f5b73498a80f441f7de332b83bd14a91395cd280a82e38c98",
+      "reason": "false positive: legal note on the publication ban",
+      "line": 125,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/media-memory-covenantal-accountability.html",
+      "hash": "3a1d377982e913afea402cfaa2fe1135e2d223641573afad81755d9298edbbc5",
+      "reason": "false positive: says the essay cites no poll results; the next sentence has a date",
+      "line": 125,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/media-memory-covenantal-accountability.html",
+      "hash": "61e93de50bf42d991cb5114e74c4974f1a12173096fa322a7846eb04a6ef7e10",
+      "reason": "false positive: citation title; the next line is a dated citation",
+      "line": 160,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
+      "hash": "66f0008dbcb83fb68d401d02a60edeeb9708c776ef3b1c5d4d5762d2f9cad81a",
+      "reason": "false positive: citation; the next sentence is the poll's source and date",
+      "line": 167,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
+      "hash": "2589da666d5a9ed05115de2ff56efb984a39fe71c5f74ea03ef26250533eef8b",
+      "reason": "false positive: general remark about a poll; the next sentence is a chapter reference",
+      "line": 194,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
+      "hash": "1442ef1d2bf17e46f75152038937cf4c6061635b9d1f5456ef1cdac8d5eddf0b",
+      "reason": "false positive: citation title",
+      "line": 240,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
+      "hash": "6976df5fe7a0aeb22618fb40c1f56e5fb87defb023e7d8d702e4e008cf7a2230",
+      "reason": "false positive: citation title",
+      "line": 240,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
+      "hash": "158f3fe3b3efcd8f07b82a6d35863089356458ccdd2048a3f054c046891e57a7",
+      "reason": "false positive: citation title",
+      "line": 240,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/standing-firm-chai-elul.html",
+      "hash": "5ee04ffc532b6bac8bd0a84692b80c214ae0e76e62c0108f6ae936916022b7fc",
+      "reason": "false positive: citation title",
+      "line": 116,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-count-speaks.html",
+      "hash": "ce83dcd7cdc5dc9992fb85e9115cbe6e16f32ec432958a72593315af3179f838",
+      "reason": "false positive: says it will not quote a poll; the number is a time",
+      "line": 124,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-count-speaks.html",
+      "hash": "2c2c64c3603ea910de3f0688b15aaddcc541034a08c574ae8880f52e4d6af77a",
+      "reason": "false positive: election-night timing of exit polls, no figure",
+      "line": 125,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-inverted-bow-of-non-domination.html",
+      "hash": "0b12c90f4364463bf852b4098775a79ec3082898842812f36fe4bec27776b934",
+      "reason": "false positive: scope note saying it draws on public polling, with a date",
+      "line": 104,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-inverted-bow-of-non-domination.html",
+      "hash": "cb506bae9bad4a32c5e6abd73426b7ca8d7d811778eb104cbadd87ad618c8dd5",
+      "reason": "false positive: qualitative remark; the next line's numbers are a date",
+      "line": 113,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-inverted-bow-of-non-domination.html",
+      "hash": "4a9999e5a3010c2bb6b990544b232cbd974b3dfe7d4400fa02c65d16831c7b7c",
+      "reason": "false positive: citation list",
+      "line": 126,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-seat-between-two-lists.html",
+      "hash": "5d4a81a8e2647cfc9828455de97794df532137d1a493939e71ab4e24bb447b42",
+      "reason": "false positive: election-day phrase, polling station hours",
+      "line": 110,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-seat-between-two-lists.html",
+      "hash": "74f5b18e30b0e0c7472706db5f0229888d769bc12af355d46152cdad74914f30",
+      "reason": "false positive: election-night timing of exit polls, no figure",
+      "line": 114,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-speech-came-home-to-a-ballot.html",
+      "hash": "a3beb43ab1319302ccd77679212004ef296fab9e62c3fe82f0a6be4416ec9ccc",
+      "reason": "false positive: qualitative remark about current polling; the number is the majority size",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-sukkah-and-the-ballot-temporary.html",
+      "hash": "a9da6e58f1acfd2a90c5b7e569611d91f29fbb363b50a82835d9f803611ddec1",
+      "reason": "false positive: qualitative comparison of pollsters; the next sentence's number is the majority size",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-sukkah-and-the-ballot-temporary.html",
+      "hash": "47093a19bccb725dc611ed9721582f585118a519c1a1acb83efb41a0a156ba6b",
+      "reason": "false positive: election-day phrase, polling station; the next sentence has a date",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-viceroy-under-schach-yosef-limited.html",
+      "hash": "bd587250eb1516a693b6d0419e5632e44f0435e5c49384edbd804f3c5c0d3d5c",
+      "reason": "false positive: qualitative remark that polls disagree; the number is the majority size",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/tomorrow-the-surplus-clock-closes.html",
+      "hash": "84527d5ffd6b858223f13d0d633ea4c4e8009c7185d1e0adadf0e0c3e7f19819",
+      "reason": "false positive: general mention of a survey; the next sentence lists unpaired lists, not poll figures",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/two-ballots-two-days-apart.html",
+      "hash": "0c666b35b6f37700c8acc69680825a6d2108660b5041e38208739f1315151afb",
+      "reason": "false positive: election-day phrase, go back to the polls",
+      "line": 104,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/yechida-under-schach-tested-dwelling.html",
+      "hash": "a1f1687aab0f9953649ca1523ce742705a04d9fb9b51311d82232fa498dd388a",
+      "reason": "false positive: qualitative remark about a fragmented field; the next sentence has a date",
+      "line": 101,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/levi-benjamin-second-tablets-10-tishrei.html",
+      "hash": "a035a6b9deb8a91850a9cf473cf0adcd6a67c6d7cc09c09a57deea9596cfb3b2",
+      "reason": "false positive: Maariv here is the evening prayer in the Yom Kippur service list; the numbers are dates",
+      "line": 109,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-gate-at-alumim-memory-non-domination.html",
+      "hash": "44cc434daf0277f197691da6f770a4e63d6fe4b690dd481c849adb15befb9615",
+      "reason": "false positive: Lazar is the author's given name in a bibliography citation; the next sentence has a year",
+      "line": 104,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/when-we-enforce-the-law-on-our-own.html",
+      "hash": "5bb0823cd31aa0af8400587923d054fb7f939f7f3db06f6e98a7dbb2a5d48f5f",
+      "reason": "false positive: Smith is a journalist's surname in a news citation; the numbers are dates and times",
+      "line": 129,
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/who-decides-when-the-threat-is-immediate.html",
+      "hash": "7554cf158f0cbd3c15ed047a0b46fccd820b5c21a061435d4e20b8caddef1b5f",
+      "reason": "false positive: Lazar is a journalist's given name in a news citation; the numbers are dates",
+      "line": 146,
+      "added": "2026-12-29"
+    }
+  ]
+}

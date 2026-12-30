@@ -1,0 +1,52 @@
+{
+  "entries": [
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/",
+      "hash": "745f70ef61a46a68ad93565831c891631e8f93e5a5a0eeb93fee92ab809b534a",
+      "reason": "SEO / AEO Auditor confirmed this is threshold arithmetic beside the word polling, not a published poll figure.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/israel-2026/",
+      "hash": "5d4686247167123c406cb9d698561ea5f3c9af90b8e4a125e7ba30f892a43bc3",
+      "reason": "SEO / AEO Auditor confirmed this is threshold arithmetic beside the Hebrew poll word, not a published poll figure.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/elections/israel-2026/threshold/",
+      "hash": "7cd939c424caef10af36522fac74d6a520e9c05e004e2f69137235f357fd0229",
+      "reason": "SEO / AEO Auditor confirmed the seat count is labelled as not a named poll.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/he/elections/israel-2026/threshold/",
+      "hash": "15da2280437414d7aadcc3762f9233e90516e31dccb113f2f14bafc2af1b11ac",
+      "reason": "SEO / AEO Auditor confirmed the seat count is labelled as not a named poll.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/brazil-counts-tonight.html",
+      "hash": "89408d02cc6acf909bf848abac0aab1bfe008b9df3e68ec0f75ce139940ef5a6",
+      "reason": "SEO / AEO Auditor confirmed these are official result percentages beside a mention of earlier polls, without poll figures.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/hester-panim-shiviti-non-domination.html",
+      "hash": "f494292992509e746952a656f5f21c339a0d95e3b77180c801dbc2bf56b3d55b",
+      "reason": "SEO / AEO Auditor confirmed the polling wording is followed by a seat count that is not a poll result.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
+      "hash": "2d72e1de3e840498768dfbe66066ec649adb48fa97fee81bf621b81e832c2340",
+      "reason": "SEO / AEO Auditor confirmed this survey citation is not a published poll figure.",
+      "added": "2026-12-29"
+    },
+    {
+      "url": "https://aryehleibtoren.com/writing/the-patriotic-mask-october-2026-edition.html",
+      "hash": "83041d563ee3ba5357def2e393ed9b3b08b6988c2c0d882c2bbd790849cfce44",
+      "reason": "SEO / AEO Auditor confirmed goes to the polls means election day, not a poll figure.",
+      "added": "2026-12-29"
+    }
+  ]
+}
