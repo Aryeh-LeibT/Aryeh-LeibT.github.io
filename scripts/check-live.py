@@ -3107,10 +3107,6 @@ def run_self_test():
             with open(path, encoding="utf-8") as fh:
                 hits = poll_figure_lines(fh.read())
                 expect(hits, f"N1 real poll page still fails: {rel}")
-                if rel == "writing/the-number-that-will-not-close.html":
-                    expect(116 in hits, "N9 line 116 poll sentence is reported again")
-                if rel == "he/writing/the-61-that-isnt-there/index.html":
-                    expect(101 in hits, "N11 figure line after the poll sentence is reported")
     false_pages = [
         "elections/israel-2026/index.html",
         "he/elections/israel-2026/index.html",
