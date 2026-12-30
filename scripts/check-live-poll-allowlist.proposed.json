@@ -254,7 +254,7 @@
     },
     {
       "url": "https://aryehleibtoren.com/writing/names-at-the-gate.html",
-      "hash": "2589da666d5a9ed05115de2ff56efb984a39fe71c5f74ea03ef26250533eef8b",
+      "hash": "e3235a9ee90caa84a19206cf29707b27de70c202da97c7c923dfe406f3ecdb7e",
       "reason": "false positive: general remark about a poll; the next sentence is a chapter reference",
       "line": 194,
       "added": "2026-12-29"
