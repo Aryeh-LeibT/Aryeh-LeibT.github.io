@@ -612,12 +612,54 @@ def is_public_html(rel):
     return True
 
 
+def load_config_excludes():
+    """Read the exclude list from _config.yml. Missing file means no extra excludes."""
+    path = os.path.join(ROOT, "_config.yml")
+    excludes = []
+    if not os.path.isfile(path):
+        return excludes
+    in_list = False
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped == "exclude:" or stripped.startswith("exclude:"):
+                in_list = True
+                rest = stripped[len("exclude:") :].strip()
+                if rest.startswith("[") and rest.endswith("]"):
+                    inner = rest[1:-1].strip()
+                    if inner:
+                        excludes.extend(
+                            part.strip().strip("'\"") for part in inner.split(",")
+                        )
+                    in_list = False
+                continue
+            if in_list:
+                if stripped.startswith("- "):
+                    excludes.append(stripped[2:].strip().strip("'\""))
+                elif not raw.startswith((" ", "\t")):
+                    break
+    return excludes
+
+
+def is_config_excluded(rel):
+    rel = rel.replace("\\", "/").lstrip("./")
+    for entry in load_config_excludes():
+        item = entry.strip().lstrip("./").rstrip("/")
+        if item and (rel == item or rel.startswith(item + "/")):
+            return True
+    return False
+
+
 def is_published_rel(rel):
     if rel in ("README.md", "README"):
         return False
     if rel.startswith(("scripts/", ".github/")):
         return False
     if any(part.startswith(("_", ".")) for part in rel.split("/")):
+        return False
+    if is_config_excluded(rel):
         return False
     return True
 
@@ -2901,6 +2943,30 @@ def run_self_test():
     expect(is_published_rel("css/styles.css"), "CSS is a published file")
     expect(not is_published_rel("scripts/build-sitemap.py"), "scripts/ is not published")
     expect(not is_published_rel("README.md"), "README.md is not published")
+    expect(
+        is_published_rel("data/elections/us-2026/results.json"),
+        "election results used by js/elections.js stay published",
+    )
+    expect(
+        is_published_rel("data/elections/brazil-2026-map.json"),
+        "map data used by js/election-map.js stays published",
+    )
+    expect(
+        not is_published_rel("data/elections/yomtov.json"),
+        "unused yomtov.json is not published",
+    )
+    expect(
+        not is_published_rel("data/elections/us-2026/polls.json"),
+        "unused polls.json is not published",
+    )
+    expect(
+        not is_published_rel("data/elections/brazil-2026/meta.json"),
+        "unused meta.json is not published",
+    )
+    expect(
+        not is_published_rel("data/elections/input/us-2026-results.example.csv"),
+        "election-night example CSV is not published",
+    )
     sample_html = '<a href="/printables/sample.pdf?download=1">PDF</a><img src="/images/og/card.png" />'
     expect(
         page_references(sample_html.encode("utf-8"), "writing/sample.html", ["images/og/card.png"]),
