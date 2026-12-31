@@ -1,0 +1,22 @@
+# GitHub Pages (Jekyll) publishing rules for this site.
+# Folders that start with _ or . are already unpublished.
+# Keep Jekyll's default excludes, GitHub Pages' CNAME exclude, and add
+# repo files that are not meant for visitors.
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - node_modules
+  - vendor/bundle/
+  - vendor/cache/
+  - vendor/gems/
+  - vendor/ruby/
+  - CNAME
+  - README.md
+  - scripts/
+  - data/elections/yomtov.json
+  - data/elections/input/
+  - data/elections/brazil-2026/meta.json
+  - data/elections/brazil-2026/polls.json
+  - data/elections/israel-2026/meta.json
+  - data/elections/us-2026/meta.json
+  - data/elections/us-2026/polls.json
