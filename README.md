@@ -6,6 +6,15 @@ Personal site on GitHub Pages: https://aryehleibtoren.com/
 - Writing: `/writing/` is the essay hub (featured essays, with older pieces in `/writing/archive.html`)
 - Elections 2026 (`/elections-2026/`) and Torah: The Parsha and the Jewish Year (`/torah/`)
 
+## What GitHub Pages publishes
+
+GitHub Pages builds this site with Jekyll from `main`. Folders whose names start with `_` (`_docs/`, `_held/`) or `.` (`.github/`) are not published. `_config.yml` also keeps these off the live site:
+
+- `scripts/`, including the test fixtures under `scripts/fixtures/`
+- `README.md`
+- election data that no page, `js/` file, or `sw.js` reads: `data/elections/yomtov.json`, `data/elections/input/`, and the `meta.json` and `polls.json` files under `data/elections/`
+
+The election pages still load the data they use: `results.json` and `seats.json` for each race, plus `brazil-2026-map.json` and `us-2026-map.json`. `_config.yml` itself is not published.
 
 ## The course checklist's "content page"
 
